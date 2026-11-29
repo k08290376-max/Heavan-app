@@ -1,0 +1,195 @@
+import SwiftUI
+
+struct LyricsView: View {
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var store: LyricsStore
+    @Environment(\.dismiss) var dismiss
+
+    @State private var editing = false
+    @State private var draft = ""
+
+    @AppStorage("lyricsShowTranslation") private var showTranslation = false
+    @AppStorage("lyricsTargetLang") private var targetLang = "fr"
+    @State private var translations: [Int: String] = [:]
+    @State private var translateTrigger = 0
+    @State private var translateFailed = false
+
+    private var song: Song? { player.current }
+
+    /// Index de la ligne en cours (paroles synchronisées).
+    private var activeIndex: Int? {
+        guard let r = store.result, r.synced else { return nil }
+        var found: Int?
+        for l in r.lines {
+            if let t = l.time, t <= player.currentTime + 0.25 { found = l.id } else { break }
+        }
+        return found
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if store.loading && store.result == nil {
+                    VStack(spacing: 12) {
+                        ProgressView()
+                        Text("Recherche des paroles…").font(.system(size: 14)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let r = store.result {
+                    lyricsBody(r)
+                } else {
+                    EmptyState(icon: "text.quote",
+                               title: "Pas de paroles",
+                               message: store.message ?? "Aucune parole pour ce titre.")
+                }
+            }
+            .navigationTitle(song?.title ?? "Paroles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { menu }
+            }
+            .sheet(isPresented: $editing) { editor }
+            .modifier(TranslatorIfAvailable(lines: store.result?.lines ?? [], target: targetLang,
+                                            trigger: translateTrigger,
+                                            translations: $translations, failed: $translateFailed))
+            .onChange(of: targetLang) { _ in
+                if showTranslation { translations = [:]; translateTrigger += 1 }
+            }
+            .onChange(of: store.result?.raw) { _ in
+                translations = [:]
+                if showTranslation && store.result != nil { translateTrigger += 1 }
+            }
+        }
+        .task(id: song?.id) {
+            if let s = song { await store.load(s) }
+        }
+    }
+
+    // MARK: Menu
+
+    private var menu: some View {
+        Menu {
+            Button {
+                if let s = song { Task { await store.searchOnline(s) } }
+            } label: { Label("Rechercher en ligne", systemImage: "magnifyingglass") }
+
+            Button {
+                draft = store.result?.raw ?? ""
+                editing = true
+            } label: { Label("Coller / modifier", systemImage: "square.and.pencil") }
+
+            if store.result != nil {
+                if TranslatorIfAvailable.isSupported {
+                    if showTranslation {
+                        Button { showTranslation = false } label: { Label("Masquer la traduction", systemImage: "character.bubble") }
+                    } else {
+                        Button { showTranslation = true; translateTrigger += 1 } label: { Label("Traduire", systemImage: "character.bubble") }
+                    }
+                    Picker("Traduire en", selection: $targetLang) {
+                        Text("Français").tag("fr")
+                        Text("English").tag("en")
+                        Text("Español").tag("es")
+                    }
+                } else {
+                    Text("Traduction : nécessite iOS 18")
+                }
+                Button(role: .destructive) {
+                    if let s = song { store.resetLyrics(for: s) }
+                } label: { Label("Supprimer", systemImage: "trash") }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+    }
+
+    // MARK: Affichage
+
+    @ViewBuilder
+    private func lyricsBody(_ r: LyricsResult) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: r.synced ? 18 : 8) {
+                    ForEach(r.lines) { line in
+                        lineView(line, synced: r.synced)
+                            .id(line.id)
+                    }
+
+                    if showTranslation && translateFailed && translations.isEmpty {
+                        Text("Traduction impossible : télécharge la langue quand iOS le propose, ou réessaie.")
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    Text("Source : \(r.source)")
+                        .font(.system(size: 11)).foregroundStyle(.tertiary)
+                        .padding(.top, 24)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 28)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onChange(of: activeIndex) { newValue in
+                if let i = newValue {
+                    withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(i, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func lineView(_ line: LyricLine, synced: Bool) -> some View {
+        if line.text.isEmpty {
+            Spacer().frame(height: synced ? 4 : 10)
+        } else if synced {
+            let isActive = activeIndex == line.id
+            Button {
+                if let t = line.time { player.seek(to: t) }
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(line.text)
+                        .font(.system(size: isActive ? 24 : 21, weight: .semibold))
+                    if showTranslation, let tr = translations[line.id] {
+                        Text(tr).font(.system(size: isActive ? 17 : 15))
+                    }
+                }
+                .foregroundStyle(isActive ? Color.primary : Color.secondary.opacity(0.55))
+                .multilineTextAlignment(.leading)
+                .animation(.easeInOut(duration: 0.25), value: isActive)
+            }
+            .buttonStyle(.plain)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.text).font(.system(size: 18))
+                if showTranslation, let tr = translations[line.id] {
+                    Text(tr).font(.system(size: 15)).foregroundStyle(.secondary)
+                }
+            }
+            .multilineTextAlignment(.leading)
+        }
+    }
+
+    // MARK: Éditeur
+
+    private var editor: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Colle les paroles ici. Si tu les as au format .lrc (avec des temps comme [01:23.45]), elles défileront toutes seules.")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.top, 8)
+                TextEditor(text: $draft)
+                    .font(.system(size: 16))
+                    .padding(.horizontal, 12)
+            }
+            .navigationTitle("Paroles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { editing = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer") {
+                        if let s = song { store.saveCustom(draft, for: s) }
+                        editing = false
+                    }
+                }
+            }
+        }
+    }
+}
