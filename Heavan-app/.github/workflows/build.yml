@@ -2,7 +2,6 @@ name: Build Heavan IPA
 
 on:
   push:
-    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -11,13 +10,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install XcodeGen
+      - name: Trouver le projet
+        id: p
+        run: |
+          FILE=$(find . -maxdepth 3 -name project.yml | head -n 1)
+          echo "project.yml trouvé : $FILE"
+          echo "dir=$(dirname "$FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Installer XcodeGen
         run: brew install xcodegen
 
-      - name: Generate Xcode project
+      - name: Générer le projet Xcode
+        working-directory: ${{ steps.p.outputs.dir }}
         run: xcodegen generate
 
-      - name: Build (unsigned)
+      - name: Compiler (sans signature)
+        working-directory: ${{ steps.p.outputs.dir }}
         run: |
           xcodebuild \
             -project Heavan.xcodeproj \
@@ -30,14 +38,15 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
 
-      - name: Package IPA
+      - name: Créer l'IPA
+        working-directory: ${{ steps.p.outputs.dir }}
         run: |
           mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Heavan.app Payload/
           zip -qr Heavan.ipa Payload
 
-      - name: Upload IPA
+      - name: Envoyer l'IPA
         uses: actions/upload-artifact@v4
         with:
           name: Heavan-ipa
-          path: Heavan.ipa
+          path: ${{ steps.p.outputs.dir }}/Heavan.ipa
