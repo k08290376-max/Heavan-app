@@ -60,3 +60,74 @@ struct TranslatorIfAvailable: ViewModifier {
         }
     }
 }
+
+// MARK: - Traduction en ligne (Google Traduction, sans clé)
+
+enum GoogleTranslate {
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private static func enc(_ s: String) -> String {
+        s.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
+    /// Traduit les lignes (langue d'origine détectée automatiquement). Renvoie nil si rien n'a pu être traduit.
+    static func translate(_ lines: [LyricLine], to target: String) async -> [Int: String]? {
+        let items = lines.filter { !$0.text.isEmpty }
+        guard !items.isEmpty else { return [:] }
+
+        // Lots de lignes dont la taille une fois encodée reste raisonnable pour une adresse web
+        var batches: [[LyricLine]] = []
+        var current: [LyricLine] = []
+        var size = 0
+        for l in items {
+            let n = enc(l.text).count + 3
+            if size + n > 3200 && !current.isEmpty {
+                batches.append(current)
+                current = []
+                size = 0
+            }
+            current.append(l)
+            size += n
+        }
+        if !current.isEmpty { batches.append(current) }
+
+        var out: [Int: String] = [:]
+        for chunk in batches {
+            if Task.isCancelled { return nil }
+            guard let text = await request(chunk.map(\.text).joined(separator: "\n"), target: target) else {
+                return out.isEmpty ? nil : out
+            }
+            let parts = text.components(separatedBy: "\n")
+            if parts.count == chunk.count {
+                for (l, p) in zip(chunk, parts) { out[l.id] = p.trimmingCharacters(in: .whitespaces) }
+            } else {
+                // Les lignes ne se retrouvent pas une à une : on retraduit ligne par ligne
+                for l in chunk {
+                    if let t = await request(l.text, target: target) {
+                        out[l.id] = t.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+                    }
+                }
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private static func request(_ text: String, target: String) async -> String? {
+        let q = "client=gtx&sl=auto&tl=\(enc(target))&dt=t&q=\(enc(text))"
+        guard let url = URL(string: "https://translate.googleapis.com/translate_a/single?\(q)") else { return nil }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              let segments = json.first as? [Any] else { return nil }
+
+        var result = ""
+        for seg in segments {
+            if let arr = seg as? [Any], let piece = arr.first as? String { result += piece }
+        }
+        return result.isEmpty ? nil : result
+    }
+}

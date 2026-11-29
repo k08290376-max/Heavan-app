@@ -52,10 +52,12 @@ final class Library: ObservableObject {
 
     var artists: [SongGroup] { group(\.artist, unknown: "Artiste inconnu", prefix: "artist:") }
     /// Albums : même nom + même artiste d'album = même album.
-    var albums: [SongGroup] {
+    var albums: [SongGroup] { Library.albumGroups(from: songs) }
+
+    static func albumGroups(from source: [Song]) -> [SongGroup] {
         var dict: [String: [Song]] = [:]
         var names: [String: String] = [:]
-        for s in songs {
+        for s in source {
             let raw = s.album.trimmingCharacters(in: .whitespacesAndNewlines)
             let name = raw.isEmpty ? "Album inconnu" : raw
             let aa = s.albumArtist.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -73,6 +75,7 @@ final class Library: ObservableObject {
         }
         .sorted { Collate.compare($0.name.sortKey, $1.name.sortKey) == .orderedAscending }
     }
+
     var genres: [SongGroup] { group(\.genre, unknown: "Genre inconnu", prefix: "genre:") }
 
     // MARK: - Playlists
@@ -173,6 +176,46 @@ final class Library: ObservableObject {
         if let data = try? JSONEncoder().encode(songs) {
             try? data.write(to: cacheURL, options: .atomic)
         }
+    }
+
+    // MARK: - Modification des tags
+
+    /// Écrit les nouveaux tags dans les fichiers MP3, puis met à jour la bibliothèque.
+    /// Renvoie le nombre de fichiers modifiés et la liste des titres qui ont échoué.
+    func applyTagChanges(_ changes: ID3Writer.Changes, to targets: [Song]) async -> (done: Int, failed: [String]) {
+        guard !changes.isEmpty, !targets.isEmpty else { return (0, []) }
+        let items = targets.map { ($0.id, $0.url) }
+
+        let results: [String: Bool] = await Task.detached(priority: .userInitiated) {
+            var r: [String: Bool] = [:]
+            for (id, url) in items {
+                do { try ID3Writer.apply(changes, to: url); r[id] = true } catch { r[id] = false }
+            }
+            return r
+        }.value
+
+        var done = 0
+        var failed: [String] = []
+        for s in targets {
+            guard results[s.id] == true else { failed.append(s.title); continue }
+            var n = s
+            if let t = changes.title {
+                let clean = t.trimmingCharacters(in: .whitespacesAndNewlines)
+                n.title = clean.isEmpty ? URL(fileURLWithPath: s.id).deletingPathExtension().lastPathComponent : clean
+            }
+            if let v = changes.artist { n.artist = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let v = changes.album { n.album = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let v = changes.albumArtist { n.albumArtist = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let v = changes.genre { n.genre = v.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if let v = changes.track { n.trackNumber = max(v, 0) }
+            if let v = changes.year { n.year = v > 0 ? v : nil }
+            cache[s.id] = n
+            songIndex[s.id] = n
+            done += 1
+        }
+        songs = Array(cache.values)
+        saveCache()
+        return (done, failed)
     }
 
     // MARK: - Import (depuis le sélecteur de fichiers)

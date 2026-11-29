@@ -8,6 +8,14 @@ struct ArtworkView: View {
     var corner: CGFloat = 8
     @State private var image: UIImage?
 
+    private var radius: CGFloat {
+        switch Appearance.artStyle {
+        case .rounded: return corner
+        case .square: return 2
+        case .circle: return size / 2
+        }
+    }
+
     var body: some View {
         ZStack {
             Theme.artBackground
@@ -20,7 +28,7 @@ struct ArtworkView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .task(id: song?.id) {
             image = nil
             if let song { image = await Artwork.image(for: song) }
@@ -39,6 +47,7 @@ struct SongRow: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
     @State private var addToPlaylist = false
+    @State private var editingTags = false
 
     var isCurrent: Bool { player.current?.id == song.id }
 
@@ -54,7 +63,7 @@ struct SongRow: View {
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
                         .frame(width: 26)
-                } else if showArtwork {
+                } else if showArtwork && Appearance.showCovers {
                     ArtworkView(song: song, size: 46)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -86,6 +95,10 @@ struct SongRow: View {
                       systemImage: library.isFavorite(song.id) ? "heart.slash" : "heart")
             }
             Button { addToPlaylist = true } label: { Label("Ajouter à une playlist", systemImage: "music.note.list") }
+            Button { editingTags = true } label: { Label("Modifier les infos", systemImage: "pencil") }
+        }
+        .sheet(isPresented: $editingTags) {
+            TagEditorView(songs: [song])
         }
         .sheet(isPresented: $addToPlaylist) {
             PlaylistPicker(songID: song.id)

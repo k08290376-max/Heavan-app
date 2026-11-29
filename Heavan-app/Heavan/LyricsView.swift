@@ -9,7 +9,9 @@ struct LyricsView: View {
     @State private var draft = ""
 
     @AppStorage("lyricsShowTranslation") private var showTranslation = false
-    @AppStorage("lyricsTargetLang") private var targetLang = "fr"
+    @AppStorage(Pref.lang) private var targetLang = "fr"
+    @AppStorage(Pref.engine) private var engine = "google"
+    @State private var googleTask: Task<Void, Never>?
     @State private var translations: [Int: String] = [:]
     @State private var translateTrigger = 0
     @State private var translateFailed = false
@@ -54,15 +56,44 @@ struct LyricsView: View {
                                             trigger: translateTrigger,
                                             translations: $translations, failed: $translateFailed))
             .onChange(of: targetLang) { _ in
-                if showTranslation { translations = [:]; translateTrigger += 1 }
+                if showTranslation { translations = [:]; startTranslation() }
+            }
+            .onChange(of: engine) { _ in
+                if showTranslation { translations = [:]; startTranslation() }
             }
             .onChange(of: store.result?.raw) { _ in
+                googleTask?.cancel()
                 translations = [:]
-                if showTranslation && store.result != nil { translateTrigger += 1 }
+                if showTranslation && store.result != nil { startTranslation() }
             }
         }
         .task(id: song?.id) {
             if let s = song { await store.load(s) }
+        }
+    }
+
+    // MARK: Traduction
+
+    private var useApple: Bool { engine == "apple" && TranslatorIfAvailable.isSupported }
+
+    private func startTranslation() {
+        translateFailed = false
+        googleTask?.cancel()
+        if useApple {
+            translateTrigger += 1
+            return
+        }
+        guard let lines = store.result?.lines else { return }
+        let target = targetLang
+        googleTask = Task { @MainActor in
+            let out = await GoogleTranslate.translate(lines, to: target)
+            if Task.isCancelled { return }
+            if let out, !out.isEmpty {
+                translations = out
+                translateFailed = false
+            } else {
+                translateFailed = true
+            }
         }
     }
 
@@ -80,19 +111,25 @@ struct LyricsView: View {
             } label: { Label("Coller / modifier", systemImage: "square.and.pencil") }
 
             if store.result != nil {
-                if TranslatorIfAvailable.isSupported {
-                    if showTranslation {
-                        Button { showTranslation = false } label: { Label("Masquer la traduction", systemImage: "character.bubble") }
-                    } else {
-                        Button { showTranslation = true; translateTrigger += 1 } label: { Label("Traduire", systemImage: "character.bubble") }
-                    }
-                    Picker("Traduire en", selection: $targetLang) {
-                        Text("Français").tag("fr")
-                        Text("English").tag("en")
-                        Text("Español").tag("es")
-                    }
+                if showTranslation {
+                    Button {
+                        showTranslation = false
+                        googleTask?.cancel()
+                    } label: { Label("Masquer la traduction", systemImage: "character.bubble") }
                 } else {
-                    Text("Traduction : nécessite iOS 18")
+                    Button {
+                        showTranslation = true
+                        startTranslation()
+                    } label: { Label("Traduire", systemImage: "character.bubble") }
+                }
+                Picker("Traduire en", selection: $targetLang) {
+                    ForEach(LyricsLanguage.all, id: \.code) { Text($0.name).tag($0.code) }
+                }
+                Picker("Moteur", selection: $engine) {
+                    Text("Google (en ligne)").tag("google")
+                    if TranslatorIfAvailable.isSupported {
+                        Text("Apple (hors-ligne)").tag("apple")
+                    }
                 }
                 Button(role: .destructive) {
                     if let s = song { store.resetLyrics(for: s) }
@@ -116,7 +153,9 @@ struct LyricsView: View {
                     }
 
                     if showTranslation && translateFailed && translations.isEmpty {
-                        Text("Traduction impossible : télécharge la langue quand iOS le propose, ou réessaie.")
+                        Text(useApple
+                             ? "Traduction impossible : télécharge la langue quand iOS le propose, ou essaie le moteur Google."
+                             : "Traduction impossible : vérifie ta connexion internet, ou essaie le moteur Apple dans le menu.")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                     Text("Source : \(r.source)")
