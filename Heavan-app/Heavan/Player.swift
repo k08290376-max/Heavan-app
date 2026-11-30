@@ -221,6 +221,37 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         load(queue[i], autoplay: true)
     }
 
+    /// Retire un titre de la file (ex. fichier supprimé).
+    func remove(songID: String) {
+        original.removeAll { $0.id == songID }
+        guard let i = queue.firstIndex(where: { $0.id == songID }) else { return }
+        let wasCurrent = current?.id == songID
+        queue.remove(at: i)
+        if queue.isEmpty { clear(); return }
+        if i < index {
+            index -= 1
+        } else if wasCurrent {
+            index = min(i, queue.count - 1)
+            load(queue[index], autoplay: isPlaying)
+        }
+    }
+
+    /// Arrête tout et vide la file.
+    func clear() {
+        timer?.invalidate()
+        player?.stop()
+        player = nil
+        current = nil
+        isPlaying = false
+        queue = []
+        original = []
+        index = 0
+        currentTime = 0
+        duration = 0
+        artwork = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
     // MARK: - Minuteur de sommeil
 
     func setSleep(minutes: Int?) {

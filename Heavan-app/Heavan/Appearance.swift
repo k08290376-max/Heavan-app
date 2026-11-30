@@ -123,6 +123,7 @@ struct FontDesignModifier: ViewModifier {
 // MARK: - Écran de réglages
 
 struct SettingsView: View {
+    var showsDone = true
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage(Pref.accent) private var accentHex = Pref.defaultAccent
@@ -211,9 +212,11 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Réglages")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(showsDone ? .inline : .large)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } }
+                if showsDone {
+                    ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } }
+                }
             }
         }
     }

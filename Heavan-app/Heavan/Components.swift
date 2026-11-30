@@ -1,5 +1,25 @@
 import SwiftUI
 
+// MARK: - Style "verre" (boutons et barres translucides)
+
+extension View {
+    func glassCapsule() -> some View {
+        background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+    }
+
+    func glassCircle() -> some View {
+        background(.ultraThinMaterial, in: Circle())
+            .overlay(Circle().strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+    }
+
+    func glassRounded(_ radius: CGFloat) -> some View {
+        background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5))
+    }
+}
+
 // MARK: - Pochette
 
 struct ArtworkView: View {
@@ -43,74 +63,94 @@ struct SongRow: View {
     var songs: [Song]
     var showArtwork = true
     var showTrackNumber = false
+    var showArtist = true
 
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
     @State private var addToPlaylist = false
     @State private var editingTags = false
 
-    var isCurrent: Bool { player.current?.id == song.id }
+    private var isCurrent: Bool { player.current?.id == song.id }
 
     var body: some View {
-        Button {
-            if let i = songs.firstIndex(where: { $0.id == song.id }) {
-                player.play(songs, startAt: i)
+        HStack(spacing: 4) {
+            Button {
+                if let i = songs.firstIndex(where: { $0.id == song.id }) {
+                    player.play(songs, startAt: i)
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    leading
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(song.title)
+                            .font(.system(size: 17, weight: isCurrent ? .semibold : .regular))
+                            .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
+                            .lineLimit(1)
+                        if showArtist {
+                            Text(song.artist.isEmpty ? "Artiste inconnu" : song.artist)
+                                .font(.system(size: 14))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
             }
-        } label: {
-            HStack(spacing: 12) {
-                if showTrackNumber {
-                    Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "–")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 26)
-                } else if showArtwork && Appearance.showCovers {
-                    ArtworkView(song: song, size: 46)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(song.title)
-                        .font(.system(size: 16, weight: isCurrent ? .semibold : .regular))
-                        .foregroundStyle(isCurrent ? Theme.accent : Color.primary)
-                        .lineLimit(1)
-                    Text(song.artist.isEmpty ? "Artiste inconnu" : song.artist)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
-                if library.isFavorite(song.id) {
-                    Image(systemName: "heart.fill").font(.system(size: 12)).foregroundStyle(Theme.accent)
-                }
-                Text(Fmt.time(song.duration))
-                    .font(.system(size: 13).monospacedDigit())
+            .buttonStyle(.plain)
+
+            Menu {
+                actions
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.insert") }
-            Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.append") }
-            Button { library.toggleFavorite(song.id) } label: {
-                Label(library.isFavorite(song.id) ? "Retirer des favoris" : "Ajouter aux favoris",
-                      systemImage: library.isFavorite(song.id) ? "heart.slash" : "heart")
-            }
-            Button { addToPlaylist = true } label: { Label("Ajouter à une playlist", systemImage: "music.note.list") }
-            Button { editingTags = true } label: { Label("Modifier les infos", systemImage: "pencil") }
+        .contextMenu { actions }
+        .sheet(isPresented: $addToPlaylist) {
+            PlaylistPicker(songIDs: [song.id])
+                .presentationDetents([.medium])
         }
         .sheet(isPresented: $editingTags) {
             TagEditorView(songs: [song])
         }
-        .sheet(isPresented: $addToPlaylist) {
-            PlaylistPicker(songID: song.id)
-                .presentationDetents([.medium])
+    }
+
+    @ViewBuilder private var leading: some View {
+        if showTrackNumber {
+            Group {
+                if isCurrent {
+                    Image(systemName: "waveform").foregroundStyle(Theme.accent)
+                } else {
+                    Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "–").foregroundStyle(.secondary)
+                }
+            }
+            .font(.system(size: 15))
+            .frame(width: 28)
+        } else if showArtwork && Appearance.showCovers {
+            ArtworkView(song: song, size: 48)
         }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.insert") }
+        Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.append") }
+        Button { library.toggleFavorite(song.id) } label: {
+            Label(library.isFavorite(song.id) ? "Retirer des favoris" : "Ajouter aux favoris",
+                  systemImage: library.isFavorite(song.id) ? "heart.slash" : "heart")
+        }
+        Button { addToPlaylist = true } label: { Label("Ajouter à une playlist", systemImage: "music.note.list") }
+        Button { editingTags = true } label: { Label("Modifier les infos", systemImage: "pencil") }
     }
 }
 
-// MARK: - Choix de playlist
+// MARK: - Choix de playlist (un ou plusieurs titres)
 
 struct PlaylistPicker: View {
-    let songID: String
+    let songIDs: [String]
     @EnvironmentObject var library: Library
     @Environment(\.dismiss) var dismiss
     @State private var newName = ""
@@ -122,7 +162,7 @@ struct PlaylistPicker: View {
                     HStack {
                         TextField("Nouvelle playlist", text: $newName)
                         Button("Créer") {
-                            library.createPlaylist(name: newName, songIDs: [songID])
+                            library.createPlaylist(name: newName, songIDs: songIDs)
                             dismiss()
                         }
                         .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -131,13 +171,13 @@ struct PlaylistPicker: View {
                 Section("Mes playlists") {
                     ForEach(library.playlists) { p in
                         Button {
-                            library.add(songID: songID, to: p.id)
+                            for id in songIDs { library.add(songID: id, to: p.id) }
                             dismiss()
                         } label: {
                             HStack {
                                 Text(p.name).foregroundStyle(.primary)
                                 Spacer()
-                                if p.songIDs.contains(songID) {
+                                if !songIDs.isEmpty && songIDs.allSatisfy({ p.songIDs.contains($0) }) {
                                     Image(systemName: "checkmark").foregroundStyle(Theme.accent)
                                 }
                             }
@@ -152,7 +192,7 @@ struct PlaylistPicker: View {
     }
 }
 
-// MARK: - Barre d'actions (lecture / aléatoire)
+// MARK: - Boutons Lecture / Aléatoire
 
 struct PlayShuffleBar: View {
     let songs: [Song]
@@ -162,57 +202,60 @@ struct PlayShuffleBar: View {
         HStack(spacing: 12) {
             Button { player.play(songs) } label: {
                 Label("Lecture", systemImage: "play.fill")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(Theme.accent.opacity(0.12), in: Capsule())
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color(UIColor.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             Button { player.playShuffled(songs) } label: {
                 Label("Aléatoire", systemImage: "shuffle")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(maxWidth: .infinity).padding(.vertical, 10)
-                    .background(Theme.accent.opacity(0.12), in: Capsule())
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .background(Color(UIColor.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
         }
+        .buttonStyle(.plain)
         .foregroundStyle(Theme.accent)
         .disabled(songs.isEmpty)
     }
 }
 
-// MARK: - Mini lecteur
+// MARK: - Mini lecteur flottant
 
 struct MiniPlayer: View {
     var onTap: () -> Void
     @EnvironmentObject var player: Player
 
     var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { geo in
-                Rectangle().fill(Theme.accent)
-                    .frame(width: player.duration > 0 ? geo.size.width * player.currentTime / player.duration : 0)
+        HStack(spacing: 12) {
+            ArtworkView(song: player.current, size: 46, corner: 10)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(player.current?.title ?? "")
+                    .font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Text(player.current?.artist ?? "")
+                    .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
             }
-            .frame(height: 2)
-
-            HStack(spacing: 12) {
-                ArtworkView(song: player.current, size: 42, corner: 6)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(player.current?.title ?? "").font(.system(size: 15, weight: .medium)).lineLimit(1)
-                    Text(player.current?.artist ?? "").font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                Button { player.toggle() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 20))
-                }
-                Button { player.next() } label: {
-                    Image(systemName: "forward.fill").font(.system(size: 18))
-                }
+            Spacer(minLength: 8)
+            Button { player.previous() } label: {
+                Image(systemName: "backward.fill").font(.system(size: 20))
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
+            Button { player.toggle() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 26)).frame(width: 34)
+            }
+            Button { player.next() } label: {
+                Image(systemName: "forward.fill").font(.system(size: 20))
+            }
         }
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .buttonStyle(.plain)
+        .foregroundStyle(.primary)
+        .padding(.leading, 10).padding(.trailing, 16).padding(.vertical, 8)
+        .glassCapsule()
+        .contentShape(Capsule())
+        .onTapGesture(perform: onTap)
     }
 }
 

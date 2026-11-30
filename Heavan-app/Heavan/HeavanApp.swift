@@ -6,6 +6,7 @@ struct HeavanApp: App {
     @StateObject private var player = Player()
     @StateObject private var lyrics = LyricsStore()
     @StateObject private var appearance = AppearanceStore()
+    @StateObject private var ui = UIState()
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +15,7 @@ struct HeavanApp: App {
                 .environmentObject(player)
                 .environmentObject(lyrics)
                 .environmentObject(appearance)
+                .environmentObject(ui)
         }
     }
 }
@@ -52,74 +54,122 @@ struct AppRoot: View {
     }
 }
 
-// MARK: - Racine : deux onglets
+// MARK: - État d'interface partagé
 
-struct RootView: View {
-    @EnvironmentObject var player: Player
-    @State private var tab: Tab = .songs
-    @State private var showNowPlaying = false
+enum AppTab: String, CaseIterable, Identifiable {
+    case songs, library, settings
+    var id: String { rawValue }
 
-    enum Tab: String, CaseIterable, Identifiable {
-        case songs = "Titres"
-        case library = "Bibliothèque"
-        var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .songs: return "Titres"
+        case .library: return "Bibliothèque"
+        case .settings: return "Réglages"
+        }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            TabBar(tab: $tab)
-
-            // Les deux écrans restent en vie : on retrouve sa place et sa recherche en changeant d'onglet
-            ZStack {
-                SongsView()
-                    .opacity(tab == .songs ? 1 : 0)
-                    .allowsHitTesting(tab == .songs)
-                    .accessibilityHidden(tab != .songs)
-                LibraryHomeView()
-                    .opacity(tab == .library ? 1 : 0)
-                    .allowsHitTesting(tab == .library)
-                    .accessibilityHidden(tab != .library)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if player.current != nil {
-                MiniPlayer { showNowPlaying = true }
-            }
-        }
-        .background(Color(UIColor.systemBackground))
-        .fullScreenCover(isPresented: $showNowPlaying) {
-            NowPlayingView()
+    var icon: String {
+        switch self {
+        case .songs: return "music.note"
+        case .library: return "square.stack"
+        case .settings: return "gearshape"
         }
     }
 }
 
-// MARK: - Barre d'onglets (en haut, façon Samsung Music)
+@MainActor
+final class UIState: ObservableObject {
+    @Published var tab: AppTab = .songs
+    @Published var searchActive = false
+    @Published var showNowPlaying = false
+    @Published var libraryPath = NavigationPath()
+}
 
-struct TabBar: View {
-    @Binding var tab: RootView.Tab
+// MARK: - Racine : trois écrans + barre flottante
+
+struct RootView: View {
+    @EnvironmentObject var ui: UIState
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(RootView.Tab.allCases) { t in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.2)) { tab = t }
-                } label: {
-                    VStack(spacing: 6) {
-                        Text(t.rawValue)
-                            .font(.system(size: 17, weight: tab == t ? .semibold : .regular))
-                            .foregroundStyle(tab == t ? Color.primary : Color.secondary)
-                        Capsule()
-                            .fill(tab == t ? Theme.accent : Color.clear)
-                            .frame(height: 3)
+        // Les écrans restent en vie : on retrouve sa place et sa recherche en changeant d'onglet
+        ZStack {
+            SongsView()
+                .opacity(ui.tab == .songs ? 1 : 0)
+                .allowsHitTesting(ui.tab == .songs)
+                .accessibilityHidden(ui.tab != .songs)
+            LibraryHomeView()
+                .opacity(ui.tab == .library ? 1 : 0)
+                .allowsHitTesting(ui.tab == .library)
+                .accessibilityHidden(ui.tab != .library)
+            SettingsView(showsDone: false)
+                .opacity(ui.tab == .settings ? 1 : 0)
+                .allowsHitTesting(ui.tab == .settings)
+                .accessibilityHidden(ui.tab != .settings)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(UIColor.systemBackground).ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !ui.searchActive {
+                BottomChrome()
+            }
+        }
+        .sheet(isPresented: $ui.showNowPlaying) {
+            NowPlayingView()
+                .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+// MARK: - Mini-lecteur + barre d'onglets flottants
+
+struct BottomChrome: View {
+    @EnvironmentObject var ui: UIState
+    @EnvironmentObject var player: Player
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if player.current != nil {
+                MiniPlayer { ui.showNowPlaying = true }
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 0) {
+                    ForEach(AppTab.allCases) { t in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { ui.tab = t }
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: t.icon).font(.system(size: 21, weight: .medium))
+                                Text(t.title).font(.system(size: 11, weight: .semibold))
+                            }
+                            .foregroundStyle(ui.tab == t ? Theme.accent : Color.primary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background {
+                                if ui.tab == t { Capsule().fill(Color.primary.opacity(0.1)) }
+                            }
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .frame(maxWidth: .infinity)
+                }
+                .padding(5)
+                .glassCapsule()
+
+                Button {
+                    ui.tab = .songs
+                    ui.searchActive = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 21, weight: .medium))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 64, height: 64)
+                        .glassCircle()
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .background(Color(UIColor.systemBackground))
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.top, 6)
+        .padding(.bottom, 4)
     }
 }

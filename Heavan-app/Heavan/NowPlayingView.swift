@@ -1,175 +1,329 @@
 import SwiftUI
+import AVKit
+import MediaPlayer
+
+// MARK: - Couleur moyenne de la pochette
+
+extension UIImage {
+    var averageColor: UIColor? {
+        guard let cg = cgImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                      bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            ctx.interpolationQuality = .medium
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return UIColor(red: CGFloat(px[0]) / 255, green: CGFloat(px[1]) / 255,
+                       blue: CGFloat(px[2]) / 255, alpha: 1)
+    }
+}
+
+// MARK: - AirPlay et volume système
+
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView()
+        v.tintColor = UIColor.white.withAlphaComponent(0.75)
+        v.activeTintColor = .white
+        v.backgroundColor = .clear
+        return v
+    }
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
+}
+
+struct SystemVolumeSlider: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView {
+        let v = MPVolumeView(frame: .zero)
+        v.showsRouteButton = false
+        v.tintColor = .white
+        return v
+    }
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {}
+}
+
+// MARK: - Lecteur
 
 struct NowPlayingView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
-    @Environment(\.dismiss) var dismiss
+    @EnvironmentObject var ui: UIState
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var dragging = false
     @State private var dragValue: Double = 0
     @State private var showQueue = false
     @State private var showLyrics = false
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var editing = false
+    @State private var addToPlaylist = false
+    @State private var confirmDelete = false
+    @State private var tint: UIColor?
 
-    private var artSize: CGFloat { sizeClass == .regular ? 420 : 300 }
+    private var artSize: CGFloat { sizeClass == .regular ? 420 : 310 }
+    private var shownTime: Double { dragging ? dragValue : player.currentTime }
+
+    private var top: Color {
+        if let t = tint {
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            t.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            if s < 0.08 { return Color(white: 0.34) }
+            return Color(hue: Double(h), saturation: Double(min(s, 0.75)), brightness: 0.46)
+        }
+        return Color(white: 0.30)
+    }
+
+    private var bottom: Color {
+        if let t = tint {
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            t.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            if s < 0.08 { return Color(white: 0.10) }
+            return Color(hue: Double(h), saturation: Double(min(s, 0.7)), brightness: 0.13)
+        }
+        return Color(white: 0.09)
+    }
 
     var body: some View {
+        content
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
+            .background(
+                LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea()
+                    .animation(.easeInOut(duration: 0.5), value: player.current?.id)
+            )
+            .onAppear { tint = player.artwork?.averageColor }
+            .onChange(of: player.artwork) { img in tint = img?.averageColor }
+            .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
+            .sheet(isPresented: $showLyrics) { LyricsView().presentationDetents([.large]) }
+            .sheet(isPresented: $editing) {
+                if let s = player.current { TagEditorView(songs: [library.song(id: s.id) ?? s]) }
+            }
+            .sheet(isPresented: $addToPlaylist) {
+                if let s = player.current { PlaylistPicker(songIDs: [s.id]).presentationDetents([.medium]) }
+            }
+            .confirmationDialog("Supprimer ce titre ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Supprimer de la bibliothèque", role: .destructive) { deleteCurrent() }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text("Le fichier MP3 sera supprimé de ton iPhone. Cette action est définitive.")
+            }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
-            topBar
+            Spacer(minLength: 28)
 
-            Spacer(minLength: 12)
-
-            ArtworkView(song: player.current, size: artSize, corner: 20)
-                .shadow(color: .black.opacity(0.12), radius: 20, y: 10)
-                .scaleEffect(player.isPlaying ? 1 : 0.92)
-                .animation(.spring(response: 0.4, dampingFraction: 0.75), value: player.isPlaying)
+            ArtworkView(song: player.current, size: artSize, corner: 18)
+                .shadow(color: .black.opacity(0.35), radius: 24, y: 12)
+                .scaleEffect(player.isPlaying ? 1 : 0.9)
+                .animation(.spring(response: 0.45, dampingFraction: 0.75), value: player.isPlaying)
                 .frame(maxWidth: .infinity)
 
-            Spacer(minLength: 20)
+            Spacer(minLength: 24)
 
             titleBlock
             progress
             controls
+            volume
             bottomRow
 
-            Spacer(minLength: 12)
+            Spacer(minLength: 10)
         }
         .padding(.horizontal, 28)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
-        .background(Color(UIColor.systemBackground).ignoresSafeArea())
-        .sheet(isPresented: $showQueue) { QueueView().presentationDetents([.medium, .large]) }
-        .sheet(isPresented: $showLyrics) { LyricsView().presentationDetents([.large]) }
     }
 
-    // MARK: Haut
-
-    private var topBar: some View {
-        HStack {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.down").font(.system(size: 18, weight: .medium))
-                    .frame(width: 40, height: 40)
-            }
-            Spacer()
-            Text("Lecture en cours").font(.system(size: 14)).foregroundStyle(.secondary)
-            Spacer()
-            Menu {
-                Section("Minuteur de sommeil") {
-                    ForEach([15, 30, 45, 60], id: \.self) { m in
-                        Button("\(m) min") { player.setSleep(minutes: m) }
-                    }
-                    if player.sleepRemaining != nil {
-                        Button("Désactiver", role: .destructive) { player.setSleep(minutes: nil) }
-                    }
-                }
-            } label: {
-                Image(systemName: player.sleepRemaining == nil ? "moon" : "moon.fill")
-                    .font(.system(size: 18))
-                    .frame(width: 40, height: 40)
-            }
-        }
-        .foregroundStyle(.primary)
-        .padding(.top, 8)
-    }
-
-    // MARK: Titre
+    // MARK: Titre + cœur + ⋯
 
     private var titleBlock: some View {
-        HStack(alignment: .center) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(player.current?.title ?? "")
-                    .font(.system(size: 22, weight: .semibold)).lineLimit(2)
-                Text(player.current?.artist.isEmpty == false ? player.current!.artist : "Artiste inconnu")
-                    .font(.system(size: 16)).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.system(size: 22, weight: .bold)).lineLimit(2)
+                Text((player.current?.artist.isEmpty ?? true) ? "Artiste inconnu" : player.current!.artist)
+                    .font(.system(size: 19)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if let s = player.current {
                 Button { library.toggleFavorite(s.id) } label: {
                     Image(systemName: library.isFavorite(s.id) ? "heart.fill" : "heart")
-                        .font(.system(size: 22))
-                        .foregroundStyle(library.isFavorite(s.id) ? Theme.accent : Color.primary)
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(.white.opacity(0.18)))
                 }
+                .buttonStyle(.plain)
+                moreMenu(for: s)
             }
         }
-        .padding(.bottom, 16)
+        .padding(.bottom, 18)
+    }
+
+    private func moreMenu(for s: Song) -> some View {
+        Menu {
+            Button(role: .destructive) { confirmDelete = true } label: {
+                Label("Supprimer de la bibliothèque", systemImage: "trash")
+            }
+            ShareLink(item: s.url) { Label("Partager…", systemImage: "square.and.arrow.up") }
+            Button { editing = true } label: { Label("Modifier les infos", systemImage: "pencil") }
+            Button { goToArtist(s) } label: { Label("Aller à l'artiste", systemImage: "music.mic") }
+            Button { goToAlbum(s) } label: { Label("Aller à l'album", systemImage: "square.stack") }
+            Button { library.toggleFavorite(s.id) } label: {
+                Label(library.isFavorite(s.id) ? "Retirer des favoris" : "Ajouter aux favoris",
+                      systemImage: library.isFavorite(s.id) ? "heart.slash" : "heart")
+            }
+            Button { addToPlaylist = true } label: { Label("Ajouter à une playlist…", systemImage: "music.note.list") }
+            Button { player.addToQueue(s) } label: { Label("Ajouter à la file", systemImage: "text.append") }
+            Button { player.playNext(s) } label: { Label("Lire ensuite", systemImage: "text.insert") }
+            Menu {
+                ForEach([15, 30, 45, 60], id: \.self) { m in
+                    Button("\(m) min") { player.setSleep(minutes: m) }
+                }
+                if player.sleepRemaining != nil {
+                    Button("Désactiver", role: .destructive) { player.setSleep(minutes: nil) }
+                }
+            } label: { Label("Minuteur de sommeil", systemImage: "moon") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18, weight: .semibold))
+                .frame(width: 42, height: 42)
+                .background(Circle().fill(.white.opacity(0.18)))
+        }
+    }
+
+    // MARK: Actions
+
+    private func goToArtist(_ s: Song) {
+        let key = (s.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Artiste inconnu" : s.artist
+            .trimmingCharacters(in: .whitespacesAndNewlines)).sortKey
+        guard let g = library.artists.first(where: { $0.id == "artist:" + key }) else { return }
+        open(.artist(g))
+    }
+
+    private func goToAlbum(_ s: Song) {
+        guard let g = library.albums.first(where: { grp in grp.songs.contains(where: { $0.id == s.id }) }) else { return }
+        open(.album(g))
+    }
+
+    private func open(_ route: Route) {
+        ui.showNowPlaying = false
+        ui.tab = .library
+        ui.libraryPath = NavigationPath([route])
+    }
+
+    private func deleteCurrent() {
+        guard let s = player.current else { return }
+        player.remove(songID: s.id)
+        library.delete(s)
+        if player.current == nil { ui.showNowPlaying = false }
     }
 
     // MARK: Progression
 
     private var progress: some View {
-        VStack(spacing: 4) {
-            Slider(value: Binding(
-                get: { dragging ? dragValue : player.currentTime },
-                set: { dragValue = $0 }
-            ), in: 0...max(player.duration, 1)) { editing in
-                dragging = editing
-                if !editing { player.seek(to: dragValue) }
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                let total = max(player.duration, 1)
+                let ratio = min(max(shownTime / total, 0), 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.25))
+                    Capsule().fill(.white.opacity(0.9))
+                        .frame(width: max(geo.size.width * ratio, 0))
+                }
+                .frame(height: dragging ? 10 : 6)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            dragging = true
+                            dragValue = min(max(v.location.x / max(geo.size.width, 1), 0), 1) * total
+                        }
+                        .onEnded { _ in
+                            player.seek(to: dragValue)
+                            dragging = false
+                        }
+                )
+                .animation(.easeOut(duration: 0.15), value: dragging)
             }
+            .frame(height: 22)
+
             HStack {
-                Text(Fmt.time(dragging ? dragValue : player.currentTime))
+                Text(Fmt.time(shownTime))
                 Spacer()
-                Text("-" + Fmt.time(max(player.duration - (dragging ? dragValue : player.currentTime), 0)))
+                Text("-" + Fmt.time(max(player.duration - shownTime, 0)))
             }
-            .font(.system(size: 12).monospacedDigit())
-            .foregroundStyle(.secondary)
+            .font(.system(size: 13).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.6))
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 10)
     }
 
     // MARK: Commandes
 
     private var controls: some View {
         HStack(spacing: 0) {
-            Button { player.toggleShuffle() } label: {
-                Image(systemName: "shuffle").font(.system(size: 20))
-                    .foregroundStyle(player.shuffle ? Theme.accent : Color.secondary)
-            }
-            .frame(maxWidth: .infinity)
-
             Button { player.previous() } label: {
-                Image(systemName: "backward.fill").font(.system(size: 28))
+                Image(systemName: "backward.fill").font(.system(size: 34))
             }
             .frame(maxWidth: .infinity)
 
             Button { player.toggle() } label: {
-                Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 68, weight: .light))
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 52))
+                    .frame(width: 70)
             }
             .frame(maxWidth: .infinity)
 
             Button { player.next() } label: {
-                Image(systemName: "forward.fill").font(.system(size: 28))
+                Image(systemName: "forward.fill").font(.system(size: 34))
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 12)
+    }
+
+    private var volume: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "speaker.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
+            SystemVolumeSlider().frame(height: 34)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6))
+        }
+        .padding(.bottom, 14)
+    }
+
+    private var bottomRow: some View {
+        HStack(spacing: 0) {
+            Button { player.toggleShuffle() } label: {
+                Image(systemName: "shuffle").font(.system(size: 20))
+                    .foregroundStyle(player.shuffle ? Theme.accent : Color.white.opacity(0.75))
             }
             .frame(maxWidth: .infinity)
 
             Button { player.cycleRepeat() } label: {
                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .font(.system(size: 20))
-                    .foregroundStyle(player.repeatMode == .off ? Color.secondary : Theme.accent)
+                    .foregroundStyle(player.repeatMode == .off ? Color.white.opacity(0.75) : Theme.accent)
+            }
+            .frame(maxWidth: .infinity)
+
+            Button { showLyrics = true } label: {
+                Image(systemName: "text.quote").font(.system(size: 20)).foregroundStyle(.white.opacity(0.75))
+            }
+            .frame(maxWidth: .infinity)
+
+            AirPlayButton()
+                .frame(width: 30, height: 30)
+                .frame(maxWidth: .infinity)
+
+            Button { showQueue = true } label: {
+                Image(systemName: "list.bullet").font(.system(size: 20)).foregroundStyle(.white.opacity(0.75))
             }
             .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(.primary)
-        .padding(.bottom, 16)
-    }
-
-    private var bottomRow: some View {
-        HStack {
-            if let r = player.sleepRemaining {
-                Label(Fmt.time(Double(r)), systemImage: "moon.fill")
-                    .font(.system(size: 13).monospacedDigit()).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button { showLyrics = true } label: {
-                Image(systemName: "text.quote").font(.system(size: 20))
-            }
-            .foregroundStyle(.primary)
-            .padding(.trailing, 22)
-            Button { showQueue = true } label: {
-                Image(systemName: "list.bullet").font(.system(size: 20))
-            }
-            .foregroundStyle(.primary)
-        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -218,6 +218,24 @@ final class Library: ObservableObject {
         return (done, failed)
     }
 
+    // MARK: - Suppression
+
+    /// Supprime définitivement le fichier MP3 et le retire partout (playlists, favoris).
+    func delete(_ song: Song) {
+        try? FileManager.default.removeItem(at: song.url)
+        cache[song.id] = nil
+        songIndex[song.id] = nil
+        songs = Array(cache.values)
+        if favorites.remove(song.id) != nil { saveFavorites() }
+        var touched = false
+        for i in playlists.indices where playlists[i].songIDs.contains(song.id) {
+            playlists[i].songIDs.removeAll { $0 == song.id }
+            touched = true
+        }
+        if touched { savePlaylists() }
+        saveCache()
+    }
+
     // MARK: - Import (depuis le sélecteur de fichiers)
 
     func importFiles(_ urls: [URL]) async {

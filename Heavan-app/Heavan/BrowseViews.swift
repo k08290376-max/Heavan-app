@@ -45,28 +45,30 @@ extension View {
 
 struct LibraryHomeView: View {
     @EnvironmentObject var library: Library
-    @EnvironmentObject var appearance: AppearanceStore
+    @EnvironmentObject var ui: UIState
 
     var body: some View {
-        NavigationStack {
-            List {
-                entry(.recent, "clock", "Récemment ajoutés", count: nil)
-                entry(.playlists, "music.note.list", "Playlists", count: library.playlists.count)
-                NavigationLink(value: Route.playlist(PlaylistsView.favoritesID)) {
-                    row("heart", "Favoris", count: library.favoriteSongs.count)
-                }
-                .listRowSeparator(.hidden)
-                entry(.artists, "music.mic", "Artistes", count: library.artists.count)
-                entry(.albums, "square.stack", "Albums", count: library.albums.count)
-                entry(.genres, "guitars", "Genres", count: library.genres.count)
+        NavigationStack(path: $ui.libraryPath) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Bibliothèque")
+                    .font(.system(size: 38, weight: .heavy))
+                    .padding(.horizontal, 16)
+                    .padding(.top, 62)
+                    .padding(.bottom, 8)
 
-                Button { appearance.showSettings = true } label: {
-                    row("slider.horizontal.3", "Réglages et apparence", count: nil, chevron: true)
+                List {
+                    entry(.recent, "clock", "Récemment ajoutés", count: nil)
+                    entry(.playlists, "music.note.list", "Playlists", count: library.playlists.count)
+                    NavigationLink(value: Route.playlist(PlaylistsView.favoritesID)) {
+                        row("heart", "Favoris", count: library.favoriteSongs.count)
+                    }
+                    .listRowSeparator(.hidden)
+                    entry(.artists, "music.mic", "Artistes", count: library.artists.count)
+                    entry(.albums, "square.stack", "Albums", count: library.albums.count)
+                    entry(.genres, "guitars", "Genres", count: library.genres.count)
                 }
-                .buttonStyle(.plain)
-                .listRowSeparator(.hidden)
+                .listStyle(.plain)
             }
-            .listStyle(.plain)
             .toolbar(.hidden, for: .navigationBar)
             .heavanDestinations()
         }
@@ -77,7 +79,7 @@ struct LibraryHomeView: View {
             .listRowSeparator(.hidden)
     }
 
-    private func row(_ icon: String, _ title: String, count: Int?, chevron: Bool = false) -> some View {
+    private func row(_ icon: String, _ title: String, count: Int?) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 18))
@@ -88,9 +90,6 @@ struct LibraryHomeView: View {
             Spacer()
             if let count {
                 Text("\(count)").font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary)
-            }
-            if chevron {
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
             }
         }
         .padding(.vertical, 4)
@@ -305,9 +304,13 @@ struct GroupDetailView: View {
     let kind: GroupKind
 
     @EnvironmentObject var library: Library
+    @EnvironmentObject var player: Player
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var sortRaw: String
     @State private var ascending = true
     @State private var editing = false
+    @State private var addToPlaylist = false
 
     init(group: SongGroup, kind: GroupKind) {
         self.group = group
@@ -354,74 +357,163 @@ struct GroupDetailView: View {
         return known + all.filter { $0.year == nil }.sorted(by: byName)
     }
 
+    private var footerText: String {
+        let n = songs.count
+        let mins = Int((live.reduce(0) { $0 + $1.duration } / 60).rounded())
+        return "\(n) titre\(n > 1 ? "s" : ""), \(mins) minute\(mins > 1 ? "s" : "")"
+    }
+
     var body: some View {
-        List {
-            header
-                .frame(maxWidth: .infinity)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        VStack(spacing: 0) {
+            topBar
 
-            if kind == .artist && !artistAlbums.isEmpty {
-                albumsRow
+            List {
+                header
+                    .frame(maxWidth: .infinity)
                     .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-            }
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 12, trailing: 16))
 
-            sortRow
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 2, trailing: 16))
+                if kind == .artist && !artistAlbums.isEmpty {
+                    albumsRow
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                }
 
-            ForEach(songs) { s in
-                SongRow(song: s, songs: songs, showArtwork: kind != .album, showTrackNumber: kind == .album && sort == .album)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                if kind != .album {
+                    sortRow
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 2, trailing: 16))
+                }
+
+                ForEach(songs) { s in
+                    SongRow(song: s, songs: songs,
+                            showArtwork: kind != .album,
+                            showTrackNumber: kind == .album && sort == .album,
+                            showArtist: kind != .album || group.artistName == "Artistes variés")
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 8))
+                }
+
+                Text(footerText)
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
                     .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 20, trailing: 16))
             }
+            .listStyle(.plain)
         }
-        .listStyle(.plain)
-        .navigationTitle(kind == .album ? "" : group.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button { editing = true } label: { Image(systemName: "pencil") }
-                    .accessibilityLabel("Modifier les infos")
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $editing) { TagEditorView(songs: live) }
+        .sheet(isPresented: $addToPlaylist) {
+            PlaylistPicker(songIDs: live.map(\.id)).presentationDetents([.medium])
+        }
         .onChange(of: sortRaw) { newValue in
             ascending = (newValue != SongSort.dateAdded.rawValue)
         }
     }
 
-    // MARK: Parties
+    // MARK: Barre du haut (retour, +, ⋯)
+
+    private var topBar: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .semibold))
+                    .frame(width: 46, height: 46)
+                    .glassCircle()
+            }
+
+            Spacer()
+
+            HStack(spacing: 0) {
+                Menu {
+                    Button { playNextAll() } label: { Label("Lire ensuite", systemImage: "text.insert") }
+                    Button { queueAll() } label: { Label("Ajouter à la file", systemImage: "text.append") }
+                    Button { addToPlaylist = true } label: { Label("Ajouter à une playlist", systemImage: "music.note.list") }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 52, height: 46)
+                }
+                Menu {
+                    Button { editing = true } label: { Label("Modifier les infos", systemImage: "pencil") }
+                    Picker("Trier par", selection: $sortRaw) {
+                        ForEach(options) { s in Text(label(s)).tag(s.rawValue) }
+                    }
+                    Picker("Ordre", selection: $ascending) {
+                        Text(direction(sort, true)).tag(true)
+                        Text(direction(sort, false)).tag(false)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 18, weight: .semibold))
+                        .frame(width: 52, height: 46)
+                }
+            }
+            .glassCapsule()
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+    }
+
+    private func playNextAll() {
+        if player.queue.isEmpty { player.play(songs); return }
+        for s in songs.reversed() { player.playNext(s) }
+    }
+
+    private func queueAll() {
+        if player.queue.isEmpty { player.play(songs); return }
+        for s in songs { player.addToQueue(s) }
+    }
+
+    // MARK: En-tête
 
     private var header: some View {
-        VStack(spacing: 14) {
-            if kind == .album {
-                ArtworkView(song: live.first, size: 180, corner: 14)
-                VStack(spacing: 2) {
-                    Text(group.name).font(.system(size: 20, weight: .semibold)).multilineTextAlignment(.center)
-                    Text(group.artistName + (group.year.map { " · \($0)" } ?? ""))
-                        .font(.system(size: 14)).foregroundStyle(.secondary)
-                }
-            } else if kind == .artist {
-                ArtworkView(song: live.first, size: 120, corner: 60)
+        VStack(spacing: 10) {
+            switch kind {
+            case .album:
+                ArtworkView(song: live.first, size: sizeClass == .regular ? 380 : 310, corner: 16)
+                    .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+                    .padding(.bottom, 6)
+                Text(group.name)
+                    .font(.system(size: 32, weight: .bold))
+                    .multilineTextAlignment(.center)
+                Text(group.artistName.isEmpty ? "Artiste inconnu" : group.artistName)
+                    .font(.system(size: 21, weight: .medium))
+                    .foregroundStyle(Theme.accent)
+                    .multilineTextAlignment(.center)
+                Text("Album" + (group.year.map { " · \($0)" } ?? ""))
+                    .font(.system(size: 18))
+                    .foregroundStyle(.secondary)
+            case .artist:
+                ArtworkView(song: live.first, size: 140, corner: 70)
+                    .padding(.bottom, 4)
+                Text(group.name)
+                    .font(.system(size: 30, weight: .bold))
+                    .multilineTextAlignment(.center)
+            case .genre:
+                Text(group.name)
+                    .font(.system(size: 30, weight: .bold))
+                    .multilineTextAlignment(.center)
             }
             PlayShuffleBar(songs: songs)
+                .padding(.top, 6)
         }
     }
 
     private var albumsRow: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Albums")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     ForEach(artistAlbums) { a in
                         NavigationLink(value: Route.album(a)) {
                             VStack(alignment: .leading, spacing: 5) {
-                                ArtworkView(song: a.songs.first, size: 124, corner: 10)
-                                Text(a.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                ArtworkView(song: a.songs.first, size: 124, corner: 12)
+                                Text(a.name).font(.system(size: 14, weight: .medium)).lineLimit(1)
                                 Text(a.year.map { String($0) } ?? "\(a.songs.count) titre\(a.songs.count > 1 ? "s" : "")")
                                     .font(.system(size: 12)).foregroundStyle(.secondary)
                             }

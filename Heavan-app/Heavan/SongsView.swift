@@ -4,11 +4,13 @@ import UniformTypeIdentifiers
 struct SongsView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
 
     @AppStorage("songSort") private var sortRaw = SongSort.title.rawValue
     @AppStorage("songAscending") private var ascending = true
     @State private var search = ""
     @State private var importing = false
+    @FocusState private var searchFocused: Bool
 
     private var sort: SongSort { SongSort(rawValue: sortRaw) ?? .title }
 
@@ -36,7 +38,7 @@ struct SongsView: View {
                 } else {
                     EmptyState(icon: "music.note.list",
                                title: "Aucun titre",
-                               message: "Ajoute tes MP3 avec le bouton + ci-dessus, ou copie-les dans Heavan depuis l'app Fichiers ou iTunes (Partage de fichiers).")
+                               message: "Ajoute tes MP3 avec le bouton Ajouter, ou copie-les dans Heavan depuis l'app Fichiers ou iTunes (Partage de fichiers).")
                 }
             } else {
                 list
@@ -45,6 +47,9 @@ struct SongsView: View {
         .onChange(of: sortRaw) { newValue in
             // Date d'ajout : on commence par les plus récents. Les autres : A → Z.
             ascending = (newValue != SongSort.dateAdded.rawValue)
+        }
+        .onChange(of: ui.searchActive) { active in
+            if active { searchFocused = true } else { search = "" }
         }
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [.mp3, .folder],
@@ -55,63 +60,92 @@ struct SongsView: View {
         }
     }
 
-    // MARK: En-tête : recherche + tri
+    // MARK: En-tête : boutons en verre, gros titre, lecture
 
     private var header: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Rechercher", text: $search)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !search.isEmpty {
-                        Button { search = "" } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .padding(.horizontal, 12).padding(.vertical, 9)
-                .background(Theme.artBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                Button { importing = true } label: {
-                    Image(systemName: "plus").font(.system(size: 17, weight: .medium))
-                        .frame(width: 40, height: 40)
-                        .background(Theme.artBackground, in: Circle())
-                }
-                .foregroundStyle(.primary)
-            }
-
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("\(filtered.count) titre\(filtered.count > 1 ? "s" : "")")
-                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                Button { importing = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus")
+                        Text("Ajouter")
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    .padding(.horizontal, 18)
+                    .frame(height: 46)
+                    .glassCapsule()
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+
                 Spacer()
+
                 Menu {
                     Picker("Trier par", selection: $sortRaw) {
                         ForEach(SongSort.allCases) { s in Text(s.label).tag(s.rawValue) }
                     }
+                    Picker("Ordre", selection: $ascending) {
+                        Text(sort.directionLabel(true)).tag(true)
+                        Text(sort.directionLabel(false)).tag(false)
+                    }
                 } label: {
-                    HStack(spacing: 4) {
-                        Text(sort.label)
-                        Image(systemName: "chevron.down").font(.system(size: 10))
-                    }
-                    .font(.system(size: 14, weight: .medium))
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 46, height: 46)
+                        .glassCircle()
                 }
-                Button { ascending.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: ascending ? "arrow.up" : "arrow.down")
-                        Text(sort.directionLabel(ascending))
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Theme.accent.opacity(0.12), in: Capsule())
-                }
-                .foregroundStyle(Theme.accent)
             }
 
-            PlayShuffleBar(songs: flat)
+            Text("Titres")
+                .font(.system(size: 38, weight: .heavy))
+
+            if ui.searchActive {
+                searchField
+            }
+
+            if !library.songs.isEmpty {
+                PlayShuffleBar(songs: flat)
+
+                HStack(spacing: 6) {
+                    Text("\(filtered.count) titre\(filtered.count > 1 ? "s" : "")")
+                    Text("·")
+                    Text(sort.label)
+                    Image(systemName: ascending ? "arrow.up" : "arrow.down").font(.system(size: 11, weight: .semibold))
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Rechercher un titre, un artiste…", text: $search)
+                    .focused($searchFocused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                if !search.isEmpty {
+                    Button { search = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 11)
+            .glassRounded(14)
+
+            Button("Annuler") {
+                search = ""
+                searchFocused = false
+                ui.searchActive = false
+            }
+            .foregroundStyle(Theme.accent)
+        }
     }
 
     private var scanning: some View {
@@ -141,8 +175,7 @@ struct SongsView: View {
                         Section {
                             ForEach(section.songs) { song in
                                 SongRow(song: song, songs: flat)
-                                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 36))
-                                    .listRowSeparator(.hidden)
+                                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 30))
                             }
                         } header: {
                             Text(section.title)
@@ -222,7 +255,6 @@ struct RecentView: View {
                 ForEach(songs) { song in
                     SongRow(song: song, songs: songs)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowSeparator(.hidden)
                 }
             }
             .listStyle(.plain)
