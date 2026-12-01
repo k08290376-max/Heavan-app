@@ -305,6 +305,7 @@ struct GroupDetailView: View {
 
     @EnvironmentObject var library: Library
     @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var sortRaw: String
@@ -409,6 +410,7 @@ struct GroupDetailView: View {
         .onChange(of: sortRaw) { newValue in
             ascending = (newValue != SongSort.dateAdded.rawValue)
         }
+        .onDisappear { ui.endSelecting() }
     }
 
     // MARK: Barre du haut (retour, +, ⋯)
@@ -435,7 +437,10 @@ struct GroupDetailView: View {
                         .frame(width: 52, height: 46)
                 }
                 Menu {
-                    Button { editing = true } label: { Label("Modifier les infos", systemImage: "pencil") }
+                    Button { ui.startSelecting(all: songs.map(\.id)) } label: {
+                        Label("Sélectionner", systemImage: "checkmark.circle")
+                    }
+                    Button { editing = true } label: { Label("Modifier les infos (et la pochette)", systemImage: "pencil") }
                     Picker("Trier par", selection: $sortRaw) {
                         ForEach(options) { s in Text(label(s)).tag(s.rawValue) }
                     }

@@ -17,10 +17,13 @@ enum ID3Writer {
         var genre: String?
         var track: Int?     // 0 = effacer
         var year: Int?      // 0 = effacer
+        var cover: Data?    // nouvelle pochette (JPEG)
+        var removeCover = false
 
         var isEmpty: Bool {
             title == nil && artist == nil && album == nil && albumArtist == nil
                 && genre == nil && track == nil && year == nil
+                && cover == nil && !removeCover
         }
     }
 
@@ -96,6 +99,7 @@ enum ID3Writer {
         if changes.genre != nil { remove.insert("TCON") }
         if changes.track != nil { remove.insert("TRCK") }
         if changes.year != nil { remove.formUnion(["TYER", "TDRC"]) }
+        if changes.cover != nil || changes.removeCover { remove.insert("APIC") }
         frames.removeAll { remove.contains($0.id) }
 
         // Ajouter les nouvelles valeurs (vide = effacé)
@@ -110,6 +114,16 @@ enum ID3Writer {
         add("TCON", changes.genre)
         if let n = changes.track, n > 0 { add("TRCK", String(n)) }
         if let y = changes.year, y > 0 { add(version == 4 ? "TDRC" : "TYER", String(y)) }
+
+        // Nouvelle pochette : image JPEG, type « pochette avant »
+        if let cover = changes.cover, !cover.isEmpty {
+            var body = Data([0])                                   // texte en ISO-8859-1
+            body.append(Data("image/jpeg".utf8)); body.append(0)   // type MIME
+            body.append(3)                                         // 3 = pochette avant
+            body.append(0)                                         // description vide
+            body.append(cover)
+            frames.append(Frame(id: "APIC", flags: 0, body: body))
+        }
 
         // Reconstruire le tag
         var tagBody = Data()

@@ -233,6 +233,17 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         load(queue[i], autoplay: true)
     }
 
+    /// Recharge la pochette du titre en cours (après un changement de pochette).
+    func refreshArtwork(songID: String) {
+        guard let song = current, song.id == songID else { return }
+        Task { [weak self] in
+            let img = await Artwork.image(for: song)
+            guard let self, self.current?.id == songID else { return }
+            self.artwork = img
+            self.updateNowPlaying()
+        }
+    }
+
     /// Retire un titre de la file (ex. fichier supprimé).
     func remove(songID: String) {
         original.removeAll { $0.id == songID }

@@ -70,6 +70,18 @@ struct SongsView: View {
                 Text("Titres")
                     .font(.system(size: 38, weight: .heavy))
                 Spacer()
+                if !library.songs.isEmpty {
+                    Button {
+                        ui.startSelecting(all: flat.map(\.id))
+                    } label: {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 46, height: 46)
+                            .glassCircle()
+                    }
+                    .buttonStyle(.plain)
+                }
                 Menu {
                     Picker("Trier par", selection: $sortRaw) {
                         ForEach(SongSort.allCases) { s in Text(s.label).tag(s.rawValue) }

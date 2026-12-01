@@ -49,7 +49,7 @@ struct ArtworkView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .task(id: song?.id) {
+        .task(id: "\(song?.id ?? "")#\(song.map { Artwork.revision(for: $0.id) } ?? 0)") {
             guard let song else { image = nil; return }
             if size <= 200 {
                 if let hit = Artwork.cachedThumbnail(for: song, side: size) { image = hit; return }
@@ -74,6 +74,7 @@ struct SongRow: View {
 
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
+    @EnvironmentObject var ui: UIState
     @State private var addToPlaylist = false
     @State private var editingTags = false
 
@@ -82,11 +83,18 @@ struct SongRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Button {
-                if let i = songs.firstIndex(where: { $0.id == song.id }) {
+                if ui.selecting {
+                    ui.toggle(song.id)
+                } else if let i = songs.firstIndex(where: { $0.id == song.id }) {
                     player.play(songs, startAt: i)
                 }
             } label: {
                 HStack(spacing: 12) {
+                    if ui.selecting {
+                        Image(systemName: ui.isSelected(song.id) ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 22))
+                            .foregroundStyle(ui.isSelected(song.id) ? Theme.accent : Color.secondary)
+                    }
                     leading
                     VStack(alignment: .leading, spacing: 2) {
                         Text(song.title)
@@ -106,17 +114,19 @@ struct SongRow: View {
             }
             .buttonStyle(.plain)
 
-            Menu {
-                actions
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 40, height: 40)
-                    .contentShape(Rectangle())
+            if !ui.selecting {
+                Menu {
+                    actions
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
             }
         }
-        .contextMenu { actions }
+        .contextMenu { if !ui.selecting { actions } }
         .sheet(isPresented: $addToPlaylist) {
             PlaylistPicker(songIDs: [song.id])
                 .presentationDetents([.medium])
@@ -143,6 +153,9 @@ struct SongRow: View {
     }
 
     @ViewBuilder private var actions: some View {
+        Button { ui.startSelecting(all: songs.map(\.id), first: song.id) } label: {
+            Label("Sélectionner", systemImage: "checkmark.circle")
+        }
         Button { player.playNext(song) } label: { Label("Lire ensuite", systemImage: "text.insert") }
         Button { player.addToQueue(song) } label: { Label("Ajouter à la file", systemImage: "text.append") }
         Button { library.toggleFavorite(song.id) } label: {
@@ -286,5 +299,123 @@ struct EmptyState: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Barre d'actions de la sélection
+
+struct SelectionBar: View {
+    @EnvironmentObject var ui: UIState
+    @EnvironmentObject var library: Library
+    @EnvironmentObject var player: Player
+
+    @State private var frozen: [Song] = []
+    @State private var pickPlaylist = false
+    @State private var editing = false
+    @State private var confirmDelete = false
+
+    private var chosen: [Song] { library.songs(ids: ui.selectedIDs) }
+    private var count: Int { ui.selectedIDs.count }
+    private var allSelected: Bool { count > 0 && count == ui.selectableIDs.count }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Button("Terminé") { ui.endSelecting() }
+                    .fontWeight(.semibold)
+                Spacer()
+                Text(count == 0 ? "Choisis des titres" : "\(count) sélectionné\(count > 1 ? "s" : "")")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer()
+                Button(allSelected ? "Aucun" : "Tout") {
+                    if allSelected { ui.selectedIDs = [] } else { ui.selectAll() }
+                }
+            }
+            .padding(.horizontal, 4)
+
+            HStack(spacing: 0) {
+                action("play.fill", "Lire") {
+                    player.play(chosen)
+                    ui.endSelecting()
+                }
+                action("music.note.list", "Playlist") {
+                    frozen = chosen
+                    pickPlaylist = true
+                }
+                action("text.append", "File") {
+                    for s in chosen { player.addToQueue(s) }
+                    ui.endSelecting()
+                }
+                action(allFavorite ? "heart.slash" : "heart", "Favoris") {
+                    for s in chosen where library.isFavorite(s.id) == allFavorite { library.toggleFavorite(s.id) }
+                    ui.endSelecting()
+                }
+                Menu {
+                    Button {
+                        for s in chosen.reversed() { player.playNext(s) }
+                        ui.endSelecting()
+                    } label: { Label("Lire ensuite", systemImage: "text.insert") }
+                    Button {
+                        frozen = chosen
+                        editing = true
+                    } label: { Label("Modifier les infos", systemImage: "pencil") }
+                    Button(role: .destructive) {
+                        frozen = chosen
+                        confirmDelete = true
+                    } label: { Label("Supprimer", systemImage: "trash") }
+                } label: {
+                    label("ellipsis.circle", "Plus")
+                }
+                .frame(maxWidth: .infinity)
+                .disabled(count == 0)
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .glassRounded(26)
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .sheet(isPresented: $pickPlaylist, onDismiss: { ui.endSelecting() }) {
+            PlaylistPicker(songIDs: frozen.map(\.id)).presentationDetents([.medium])
+        }
+        .sheet(isPresented: $editing, onDismiss: { ui.endSelecting() }) {
+            TagEditorView(songs: frozen)
+        }
+        .confirmationDialog("Supprimer \(frozen.count) titre\(frozen.count > 1 ? "s" : "") ?",
+                            isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Supprimer de la bibliothèque", role: .destructive) {
+                for s in frozen { player.remove(songID: s.id) }
+                library.delete(frozen)
+                ui.endSelecting()
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Les fichiers MP3 seront supprimés de ton iPhone. Cette action est définitive.")
+        }
+    }
+
+    private var allFavorite: Bool {
+        !chosen.isEmpty && chosen.allSatisfy { library.isFavorite($0.id) }
+    }
+
+    private func label(_ icon: String, _ title: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 21, weight: .medium))
+            Text(title).font(.system(size: 11, weight: .medium))
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private func action(_ icon: String, _ title: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) { label(icon, title) }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .disabled(count == 0)
+            .opacity(count == 0 ? 0.35 : 1)
     }
 }

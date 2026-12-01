@@ -229,6 +229,7 @@ final class Library: ObservableObject {
             if let v = changes.genre { n.genre = v.trimmingCharacters(in: .whitespacesAndNewlines) }
             if let v = changes.track { n.trackNumber = max(v, 0) }
             if let v = changes.year { n.year = v > 0 ? v : nil }
+            if changes.cover != nil || changes.removeCover { Artwork.invalidate(s.id) }
             cache[s.id] = n
             songIndex[s.id] = n
             done += 1
@@ -241,15 +242,24 @@ final class Library: ObservableObject {
     // MARK: - Suppression
 
     /// Supprime définitivement le fichier MP3 et le retire partout (playlists, favoris).
-    func delete(_ song: Song) {
-        try? FileManager.default.removeItem(at: song.url)
-        cache[song.id] = nil
-        songIndex[song.id] = nil
+    func delete(_ song: Song) { delete([song]) }
+
+    func delete(_ list: [Song]) {
+        guard !list.isEmpty else { return }
+        let ids = Set(list.map(\.id))
+        for song in list {
+            try? FileManager.default.removeItem(at: song.url)
+            cache[song.id] = nil
+            songIndex[song.id] = nil
+            Artwork.invalidate(song.id)
+        }
         songs = Array(cache.values)
-        if favorites.remove(song.id) != nil { saveFavorites() }
+        let beforeFav = favorites.count
+        favorites.subtract(ids)
+        if favorites.count != beforeFav { saveFavorites() }
         var touched = false
-        for i in playlists.indices where playlists[i].songIDs.contains(song.id) {
-            playlists[i].songIDs.removeAll { $0 == song.id }
+        for i in playlists.indices where playlists[i].songIDs.contains(where: { ids.contains($0) }) {
+            playlists[i].songIDs.removeAll { ids.contains($0) }
             touched = true
         }
         if touched { savePlaylists() }
@@ -411,15 +421,25 @@ final class Library: ObservableObject {
 enum Artwork {
     private static let cache = NSCache<NSString, UIImage>()
     private static let thumbs = NSCache<NSString, UIImage>()
+    private static var revisions: [String: Int] = [:]
+
+    /// Change quand la pochette d'un titre est modifiée (pour recharger l'affichage).
+    static func revision(for id: String) -> Int { revisions[id] ?? 0 }
+
+    /// À appeler après un changement de pochette : oublie l'ancienne image.
+    static func invalidate(_ id: String) {
+        revisions[id, default: 0] += 1
+        cache.removeObject(forKey: id as NSString)
+    }
 
     /// Miniature déjà en mémoire (affichage immédiat, sans attendre).
     static func cachedThumbnail(for song: Song, side: CGFloat) -> UIImage? {
-        thumbs.object(forKey: "\(song.id)@\(Int(side))" as NSString)
+        thumbs.object(forKey: "\(song.id)#\(revision(for: song.id))@\(Int(side))" as NSString)
     }
 
     /// Petite version de la pochette (bien plus légère à afficher dans les listes).
     static func thumbnail(for song: Song, side: CGFloat) async -> UIImage? {
-        let key = "\(song.id)@\(Int(side))" as NSString
+        let key = "\(song.id)#\(revision(for: song.id))@\(Int(side))" as NSString
         if let hit = thumbs.object(forKey: key) { return hit }
         guard let full = await image(for: song) else { return nil }
         let px = side * UIScreen.main.scale

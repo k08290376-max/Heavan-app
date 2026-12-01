@@ -1,10 +1,12 @@
 import SwiftUI
+import PhotosUI
 
 /// Modification des infos (tags) d'un titre, ou de plusieurs titres d'un coup (album, artiste, genre).
 struct TagEditorView: View {
     let songs: [Song]
 
     @EnvironmentObject var library: Library
+    @EnvironmentObject var player: Player
     @Environment(\.dismiss) private var dismiss
 
     private struct Values: Equatable {
@@ -20,6 +22,9 @@ struct TagEditorView: View {
     private let original: Values
     @State private var v: Values
     @State private var saving = false
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var newCover: UIImage?
+    @State private var removeCover = false
     @State private var errorMessage = ""
     @State private var showError = false
 
@@ -60,6 +65,8 @@ struct TagEditorView: View {
         if v.albumArtist != original.albumArtist { c.albumArtist = v.albumArtist }
         if v.genre != original.genre { c.genre = v.genre }
         if v.year != original.year { c.year = Int(v.year.trimmingCharacters(in: .whitespaces)) ?? 0 }
+        if let img = newCover { c.cover = img.jpegData(compressionQuality: 0.88) }
+        if removeCover { c.removeCover = true }
         return c
     }
 
@@ -68,6 +75,8 @@ struct TagEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
+                coverSection
+
                 Section {
                     if single {
                         field("Titre", $v.title)
@@ -82,7 +91,7 @@ struct TagEditorView: View {
                     field("Année", $v.year, numeric: true)
                 } footer: {
                     Text(single
-                         ? "Les infos sont écrites directement dans le fichier MP3. L'audio, la pochette et les paroles intégrées ne sont pas touchés."
+                         ? "Les infos sont écrites directement dans le fichier MP3. L'audio et les paroles intégrées ne sont pas touchés. La pochette ne change que si tu en choisis une."
                          : "Seuls les champs que tu modifies sont changés pour les \(songs.count) titres. Un champ qui affiche « Plusieurs valeurs » reste tel quel tant que tu n'y écris rien.")
                 }
             }
@@ -113,6 +122,69 @@ struct TagEditorView: View {
         }
     }
 
+    // MARK: - Pochette
+
+    private var coverSection: some View {
+        Section {
+            HStack(spacing: 16) {
+                Group {
+                    if let img = newCover {
+                        Image(uiImage: img).resizable().scaledToFill()
+                            .frame(width: 100, height: 100)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else if removeCover {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.artBackground)
+                            .frame(width: 100, height: 100)
+                            .overlay(Image(systemName: "music.note").font(.system(size: 34, weight: .light)).foregroundStyle(.secondary))
+                    } else {
+                        ArtworkView(song: songs.first, size: 100, corner: 12)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    PhotosPicker(selection: $pickerItem, matching: .images) {
+                        Label("Choisir une photo", systemImage: "photo")
+                    }
+                    if newCover != nil || removeCover {
+                        Button("Garder l'ancienne pochette") { newCover = nil; removeCover = false; pickerItem = nil }
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Button("Retirer la pochette", role: .destructive) { removeCover = true }
+                    }
+                }
+                .font(.system(size: 15))
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 4)
+            .buttonStyle(.borderless)
+            .onChange(of: pickerItem) { item in
+                guard let item else { return }
+                Task {
+                    guard let data = try? await item.loadTransferable(type: Data.self),
+                          let img = UIImage(data: data) else { return }
+                    newCover = Self.shrink(img)
+                    removeCover = false
+                }
+            }
+        } header: {
+            Text("Pochette")
+        } footer: {
+            if !single { Text("La pochette choisie sera appliquée aux \(songs.count) titres.") }
+        }
+    }
+
+    /// Réduit l'image (1000 px max) pour ne pas alourdir les fichiers MP3.
+    private static func shrink(_ img: UIImage) -> UIImage {
+        let m = max(img.size.width, img.size.height)
+        guard m > 1000 else { return img }
+        let k = 1000 / m
+        let size = CGSize(width: (img.size.width * k).rounded(), height: (img.size.height * k).rounded())
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+    }
+
     private func field(_ label: String, _ text: Binding<String>, numeric: Bool = false) -> some View {
         HStack {
             Text(label).foregroundStyle(.secondary)
@@ -132,6 +204,7 @@ struct TagEditorView: View {
         Task {
             let result = await library.applyTagChanges(c, to: songs)
             saving = false
+            if c.cover != nil || c.removeCover { for s in songs { player.refreshArtwork(songID: s.id) } }
             if result.failed.isEmpty {
                 dismiss()
             } else {

@@ -84,6 +84,31 @@ final class UIState: ObservableObject {
     @Published var searchActive = false
     @Published var showNowPlaying = false
     @Published var libraryPath = NavigationPath()
+
+    // Sélection de titres
+    @Published var selecting = false
+    @Published var selectedIDs: [String] = []
+    private(set) var selectableIDs: [String] = []
+
+    func startSelecting(all: [String], first: String? = nil) {
+        selectableIDs = all
+        selectedIDs = first.map { [$0] } ?? []
+        selecting = true
+    }
+
+    func toggle(_ id: String) {
+        if let i = selectedIDs.firstIndex(of: id) { selectedIDs.remove(at: i) } else { selectedIDs.append(id) }
+    }
+
+    func isSelected(_ id: String) -> Bool { selectedIDs.contains(id) }
+    func selectAll() { selectedIDs = selectableIDs }
+
+    func endSelecting() {
+        guard selecting || !selectedIDs.isEmpty else { return }
+        selecting = false
+        selectedIDs = []
+        selectableIDs = []
+    }
 }
 
 // MARK: - Racine : trois écrans + barre flottante
@@ -110,10 +135,14 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.systemBackground).ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !ui.searchActive {
+            if ui.selecting {
+                SelectionBar()
+            } else if !ui.searchActive {
                 BottomChrome()
             }
         }
+        .onChange(of: ui.tab) { _ in ui.endSelecting() }
+        .onChange(of: ui.libraryPath.count) { _ in ui.endSelecting() }
         .sheet(isPresented: $ui.showNowPlaying) {
             NowPlayingView()
                 .presentationDragIndicator(.visible)
