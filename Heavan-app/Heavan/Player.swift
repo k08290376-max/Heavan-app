@@ -7,18 +7,30 @@ enum RepeatMode: Int {
     case off, all, one
 }
 
+/// Temps de lecture : séparé du Player pour que seul ce qui l'affiche
+/// (barre de progression, paroles) soit redessiné pendant la lecture.
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var time: Double = 0
+}
+
 @MainActor
 final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var current: Song?
     @Published var isPlaying = false
-    @Published var currentTime: Double = 0
+    let clock = PlaybackClock()
+    var currentTime: Double {
+        get { clock.time }
+        set { clock.time = newValue }
+    }
     @Published var duration: Double = 0
     @Published var queue: [Song] = []
     @Published var index: Int = 0
     @Published var shuffle = false
     @Published var repeatMode: RepeatMode = .off
     @Published var artwork: UIImage?
-    @Published var sleepRemaining: Int? = nil   // secondes
+    private(set) var sleepRemaining: Int? = nil   // secondes (non publié : change chaque seconde)
+    @Published var sleepActive = false
 
     private var player: AVAudioPlayer?
     private var timer: Timer?
@@ -257,14 +269,16 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func setSleep(minutes: Int?) {
         sleepTimer?.invalidate()
         sleepTimer = nil
-        guard let m = minutes else { sleepRemaining = nil; return }
+        guard let m = minutes else { sleepRemaining = nil; sleepActive = false; return }
         sleepRemaining = m * 60
+        sleepActive = true
         sleepTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let r = self.sleepRemaining else { return }
                 if r <= 1 {
                     self.pause()
                     self.sleepRemaining = nil
+                    self.sleepActive = false
                     self.sleepTimer?.invalidate()
                 } else {
                     self.sleepRemaining = r - 1

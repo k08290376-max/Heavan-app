@@ -50,8 +50,15 @@ struct ArtworkView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         .task(id: song?.id) {
-            image = nil
-            if let song { image = await Artwork.image(for: song) }
+            guard let song else { image = nil; return }
+            if size <= 200 {
+                if let hit = Artwork.cachedThumbnail(for: song, side: size) { image = hit; return }
+                image = nil
+                image = await Artwork.thumbnail(for: song, side: size)
+            } else {
+                image = nil
+                image = await Artwork.image(for: song)
+            }
         }
     }
 }
@@ -196,30 +203,35 @@ struct PlaylistPicker: View {
 
 struct PlayShuffleBar: View {
     let songs: [Song]
+    var compact = false
     @EnvironmentObject var player: Player
 
     var body: some View {
-        HStack(spacing: 12) {
-            Button { player.play(songs) } label: {
-                Label("Lecture", systemImage: "play.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color(UIColor.secondarySystemBackground),
-                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            }
-            Button { player.playShuffled(songs) } label: {
-                Label("Aléatoire", systemImage: "shuffle")
-                    .font(.system(size: 18, weight: .semibold))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color(UIColor.secondarySystemBackground),
-                                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            }
+        HStack(spacing: compact ? 8 : 12) {
+            Button { player.play(songs) } label: { pill("Lecture", "play.fill") }
+            Button { player.playShuffled(songs) } label: { pill("Aléatoire", "shuffle") }
+            if compact { Spacer(minLength: 0) }
         }
         .buttonStyle(.plain)
         .foregroundStyle(Theme.accent)
         .disabled(songs.isEmpty)
+    }
+
+    @ViewBuilder private func pill(_ title: String, _ icon: String) -> some View {
+        if compact {
+            Label(title, systemImage: icon)
+                .font(.system(size: 14, weight: .medium))
+                .padding(.horizontal, 14)
+                .frame(height: 32)
+                .background(Color.primary.opacity(0.07), in: Capsule())
+        } else {
+            Label(title, systemImage: icon)
+                .font(.system(size: 18, weight: .semibold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .background(Color(UIColor.secondarySystemBackground),
+                            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
     }
 }
 

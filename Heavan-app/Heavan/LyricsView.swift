@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LyricsView: View {
     @EnvironmentObject var player: Player
+    @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var store: LyricsStore
     @Environment(\.dismiss) var dismiss
 
@@ -23,7 +24,7 @@ struct LyricsView: View {
         guard let r = store.result, r.synced else { return nil }
         var found: Int?
         for l in r.lines {
-            if let t = l.time, t <= player.currentTime + 0.25 { found = l.id } else { break }
+            if let t = l.time, t <= clock.time + 0.25 { found = l.id } else { break }
         }
         return found
     }
@@ -144,11 +145,12 @@ struct LyricsView: View {
 
     @ViewBuilder
     private func lyricsBody(_ r: LyricsResult) -> some View {
+        let active = activeIndex
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: r.synced ? 18 : 8) {
                     ForEach(r.lines) { line in
-                        lineView(line, synced: r.synced)
+                        lineView(line, synced: r.synced, active: active)
                             .id(line.id)
                     }
 
@@ -166,7 +168,7 @@ struct LyricsView: View {
                 .padding(.vertical, 28)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .onChange(of: activeIndex) { newValue in
+            .onChange(of: active) { newValue in
                 if let i = newValue {
                     withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(i, anchor: .center) }
                 }
@@ -175,11 +177,11 @@ struct LyricsView: View {
     }
 
     @ViewBuilder
-    private func lineView(_ line: LyricLine, synced: Bool) -> some View {
+    private func lineView(_ line: LyricLine, synced: Bool, active: Int?) -> some View {
         if line.text.isEmpty {
             Spacer().frame(height: synced ? 4 : 10)
         } else if synced {
-            let isActive = activeIndex == line.id
+            let isActive = active == line.id
             Button {
                 if let t = line.time { player.seek(to: t) }
             } label: {

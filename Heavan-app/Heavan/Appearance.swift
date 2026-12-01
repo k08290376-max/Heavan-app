@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Clés de réglages
 
@@ -124,6 +125,8 @@ struct FontDesignModifier: ViewModifier {
 
 struct SettingsView: View {
     var showsDone = true
+    @EnvironmentObject var library: Library
+    @State private var importing = false
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage(Pref.accent) private var accentHex = Pref.defaultAccent
@@ -146,6 +149,24 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Button {
+                        importing = true
+                    } label: {
+                        Label("Ajouter des titres", systemImage: "plus.circle")
+                    }
+                    if library.isScanning {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text("Analyse en cours…").foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Bibliothèque")
+                } footer: {
+                    Text("Choisis des fichiers MP3 ou un dossier entier. \(library.songs.count) titres dans Heavan.")
+                }
+
                 Section("Couleur") {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                         ForEach(presets, id: \.hex) { p in
@@ -209,6 +230,13 @@ struct SettingsView: View {
                         fontRaw = FontStyle.standard.rawValue
                         showCovers = true
                     }
+                }
+            }
+            .fileImporter(isPresented: $importing,
+                          allowedContentTypes: [.mp3, .folder],
+                          allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result {
+                    Task { await library.importFiles(urls) }
                 }
             }
             .navigationTitle("Réglages")

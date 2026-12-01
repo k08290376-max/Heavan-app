@@ -43,6 +43,57 @@ struct SystemVolumeSlider: UIViewRepresentable {
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
 }
 
+// MARK: - Barre de progression (seule partie redessinée à chaque tick)
+
+struct ProgressSection: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+    var onSeek: (Double) -> Void
+
+    @State private var dragging = false
+    @State private var dragValue: Double = 0
+
+    private var shown: Double { dragging ? dragValue : clock.time }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                let total = max(duration, 1)
+                let ratio = min(max(shown / total, 0), 1)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.25))
+                    Capsule().fill(.white.opacity(0.9))
+                        .frame(width: max(geo.size.width * ratio, 0))
+                }
+                .frame(height: dragging ? 10 : 6)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { v in
+                            dragging = true
+                            dragValue = min(max(v.location.x / max(geo.size.width, 1), 0), 1) * total
+                        }
+                        .onEnded { _ in
+                            onSeek(dragValue)
+                            dragging = false
+                        }
+                )
+                .animation(.easeOut(duration: 0.15), value: dragging)
+            }
+            .frame(height: 22)
+
+            HStack {
+                Text(Fmt.time(shown))
+                Spacer()
+                Text("-" + Fmt.time(max(duration - shown, 0)))
+            }
+            .font(.system(size: 13).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.6))
+        }
+    }
+}
+
 // MARK: - Lecteur
 
 struct NowPlayingView: View {
@@ -51,8 +102,6 @@ struct NowPlayingView: View {
     @EnvironmentObject var ui: UIState
     @Environment(\.horizontalSizeClass) private var sizeClass
 
-    @State private var dragging = false
-    @State private var dragValue: Double = 0
     @State private var showQueue = false
     @State private var showLyrics = false
     @State private var editing = false
@@ -61,7 +110,6 @@ struct NowPlayingView: View {
     @State private var tint: UIColor?
 
     private var artSize: CGFloat { sizeClass == .regular ? 420 : 310 }
-    private var shownTime: Double { dragging ? dragValue : player.currentTime }
 
     private var top: Color {
         if let t = tint {
@@ -180,7 +228,7 @@ struct NowPlayingView: View {
                 ForEach([15, 30, 45, 60], id: \.self) { m in
                     Button("\(m) min") { player.setSleep(minutes: m) }
                 }
-                if player.sleepRemaining != nil {
+                if player.sleepActive {
                     Button("Désactiver", role: .destructive) { player.setSleep(minutes: nil) }
                 }
             } label: { Label("Minuteur de sommeil", systemImage: "moon") }
@@ -222,42 +270,8 @@ struct NowPlayingView: View {
     // MARK: Progression
 
     private var progress: some View {
-        VStack(spacing: 6) {
-            GeometryReader { geo in
-                let total = max(player.duration, 1)
-                let ratio = min(max(shownTime / total, 0), 1)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.25))
-                    Capsule().fill(.white.opacity(0.9))
-                        .frame(width: max(geo.size.width * ratio, 0))
-                }
-                .frame(height: dragging ? 10 : 6)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { v in
-                            dragging = true
-                            dragValue = min(max(v.location.x / max(geo.size.width, 1), 0), 1) * total
-                        }
-                        .onEnded { _ in
-                            player.seek(to: dragValue)
-                            dragging = false
-                        }
-                )
-                .animation(.easeOut(duration: 0.15), value: dragging)
-            }
-            .frame(height: 22)
-
-            HStack {
-                Text(Fmt.time(shownTime))
-                Spacer()
-                Text("-" + Fmt.time(max(player.duration - shownTime, 0)))
-            }
-            .font(.system(size: 13).monospacedDigit())
-            .foregroundStyle(.white.opacity(0.6))
-        }
-        .padding(.bottom, 10)
+        ProgressSection(clock: player.clock, duration: player.duration) { player.seek(to: $0) }
+            .padding(.bottom, 10)
     }
 
     // MARK: Commandes

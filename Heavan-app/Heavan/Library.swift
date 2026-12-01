@@ -4,13 +4,18 @@ import SwiftUI
 
 @MainActor
 final class Library: ObservableObject {
-    @Published var songs: [Song] = []
+    @Published var songs: [Song] = [] {
+        didSet { _artists = nil; _albums = nil; _genres = nil }
+    }
     @Published var playlists: [Playlist] = []
     @Published var favorites: Set<String> = []
     @Published var isScanning = false
     @Published var scanProgress: Double = 0
 
     private var cache: [String: Song] = [:]
+    private var _artists: [SongGroup]?
+    private var _albums: [SongGroup]?
+    private var _genres: [SongGroup]?
     private var songIndex: [String: Song] = [:]
 
     private var cacheURL: URL { Paths.support.appendingPathComponent("library.json") }
@@ -50,9 +55,19 @@ final class Library: ObservableObject {
         .sorted { Collate.compare($0.name.sortKey, $1.name.sortKey) == .orderedAscending }
     }
 
-    var artists: [SongGroup] { group(\.artist, unknown: "Artiste inconnu", prefix: "artist:") }
+    var artists: [SongGroup] {
+        if let a = _artists { return a }
+        let a = group(\.artist, unknown: "Artiste inconnu", prefix: "artist:")
+        _artists = a
+        return a
+    }
     /// Albums : même nom + même artiste d'album = même album.
-    var albums: [SongGroup] { Library.albumGroups(from: songs) }
+    var albums: [SongGroup] {
+        if let a = _albums { return a }
+        let a = Library.albumGroups(from: songs)
+        _albums = a
+        return a
+    }
 
     static func albumGroups(from source: [Song]) -> [SongGroup] {
         var dict: [String: [Song]] = [:]
@@ -76,7 +91,12 @@ final class Library: ObservableObject {
         .sorted { Collate.compare($0.name.sortKey, $1.name.sortKey) == .orderedAscending }
     }
 
-    var genres: [SongGroup] { group(\.genre, unknown: "Genre inconnu", prefix: "genre:") }
+    var genres: [SongGroup] {
+        if let g = _genres { return g }
+        let g = group(\.genre, unknown: "Genre inconnu", prefix: "genre:")
+        _genres = g
+        return g
+    }
 
     // MARK: - Playlists
 
@@ -390,6 +410,29 @@ final class Library: ObservableObject {
 
 enum Artwork {
     private static let cache = NSCache<NSString, UIImage>()
+    private static let thumbs = NSCache<NSString, UIImage>()
+
+    /// Miniature déjà en mémoire (affichage immédiat, sans attendre).
+    static func cachedThumbnail(for song: Song, side: CGFloat) -> UIImage? {
+        thumbs.object(forKey: "\(song.id)@\(Int(side))" as NSString)
+    }
+
+    /// Petite version de la pochette (bien plus légère à afficher dans les listes).
+    static func thumbnail(for song: Song, side: CGFloat) async -> UIImage? {
+        let key = "\(song.id)@\(Int(side))" as NSString
+        if let hit = thumbs.object(forKey: key) { return hit }
+        guard let full = await image(for: song) else { return nil }
+        let px = side * UIScreen.main.scale
+        let small = await Task.detached(priority: .utility) { () -> UIImage in
+            let w = full.size.width, h = full.size.height
+            let k = px / max(min(w, h), 1)
+            if k >= 1 { return full }
+            let target = CGSize(width: w * k, height: h * k)
+            return full.preparingThumbnail(of: target) ?? full
+        }.value
+        thumbs.setObject(small, forKey: key)
+        return small
+    }
 
     static func image(for song: Song) async -> UIImage? {
         if let hit = cache.object(forKey: song.id as NSString) { return hit }

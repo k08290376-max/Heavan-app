@@ -3,13 +3,14 @@ import UniformTypeIdentifiers
 
 struct SongsView: View {
     @EnvironmentObject var library: Library
-    @EnvironmentObject var player: Player
     @EnvironmentObject var ui: UIState
 
     @AppStorage("songSort") private var sortRaw = SongSort.title.rawValue
     @AppStorage("songAscending") private var ascending = true
     @State private var search = ""
-    @State private var importing = false
+    @State private var sections: [SongSection] = []
+    @State private var flat: [Song] = []
+    @State private var shownCount = 0
     @FocusState private var searchFocused: Bool
 
     private var sort: SongSort { SongSort(rawValue: sortRaw) ?? .title }
@@ -22,11 +23,14 @@ struct SongsView: View {
         }
     }
 
-    private var sections: [SongSection] {
-        SongSorter.sections(for: filtered, sort: sort, ascending: ascending)
+    /// Le tri n'est refait que quand quelque chose change (pas à chaque tick de lecture).
+    private func rebuild() {
+        let f = filtered
+        let s = SongSorter.sections(for: f, sort: sort, ascending: ascending)
+        sections = s
+        flat = s.flatMap(\.songs)
+        shownCount = f.count
     }
-
-    private var flat: [Song] { sections.flatMap(\.songs) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,25 +42,23 @@ struct SongsView: View {
                 } else {
                     EmptyState(icon: "music.note.list",
                                title: "Aucun titre",
-                               message: "Ajoute tes MP3 avec le bouton Ajouter, ou copie-les dans Heavan depuis l'app Fichiers ou iTunes (Partage de fichiers).")
+                               message: "Ajoute tes MP3 dans Réglages › Ajouter des titres, ou copie-les dans Heavan depuis l'app Fichiers ou iTunes (Partage de fichiers).")
                 }
             } else {
                 list
             }
         }
+        .onAppear { rebuild() }
+        .onChange(of: library.songs) { _ in rebuild() }
+        .onChange(of: search) { _ in rebuild() }
+        .onChange(of: ascending) { _ in rebuild() }
         .onChange(of: sortRaw) { newValue in
             // Date d'ajout : on commence par les plus récents. Les autres : A → Z.
             ascending = (newValue != SongSort.dateAdded.rawValue)
+            rebuild()
         }
         .onChange(of: ui.searchActive) { active in
             if active { searchFocused = true } else { search = "" }
-        }
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.mp3, .folder],
-                      allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                Task { await library.importFiles(urls) }
-            }
         }
     }
 
@@ -64,22 +66,10 @@ struct SongsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Button { importing = true } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus")
-                        Text("Ajouter")
-                    }
-                    .font(.system(size: 17, weight: .semibold))
-                    .padding(.horizontal, 18)
-                    .frame(height: 46)
-                    .glassCapsule()
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.primary)
-
+            HStack(alignment: .center) {
+                Text("Titres")
+                    .font(.system(size: 38, weight: .heavy))
                 Spacer()
-
                 Menu {
                     Picker("Trier par", selection: $sortRaw) {
                         ForEach(SongSort.allCases) { s in Text(s.label).tag(s.rawValue) }
@@ -96,19 +86,17 @@ struct SongsView: View {
                         .glassCircle()
                 }
             }
-
-            Text("Titres")
-                .font(.system(size: 38, weight: .heavy))
+            .padding(.top, 4)
 
             if ui.searchActive {
                 searchField
             }
 
             if !library.songs.isEmpty {
-                PlayShuffleBar(songs: flat)
+                PlayShuffleBar(songs: flat, compact: true)
 
                 HStack(spacing: 6) {
-                    Text("\(filtered.count) titre\(filtered.count > 1 ? "s" : "")")
+                    Text("\(shownCount) titre\(shownCount > 1 ? "s" : "")")
                     Text("·")
                     Text(sort.label)
                     Image(systemName: ascending ? "arrow.up" : "arrow.down").font(.system(size: 11, weight: .semibold))
@@ -173,15 +161,14 @@ struct SongsView: View {
                     }
                     ForEach(sections) { section in
                         Section {
-                            ForEach(section.songs) { song in
+                            ForEach(Array(section.songs.enumerated()), id: \.element.id) { i, song in
                                 SongRow(song: song, songs: flat)
                                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 30))
+                                    .overlay(alignment: .top) {
+                                        // Repère invisible pour l'index A-Z sur le côté
+                                        if i == 0 { Color.clear.frame(height: 1).id(section.id) }
+                                    }
                             }
-                        } header: {
-                            Text(section.title)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.accent)
-                                .id(section.id)
                         }
                     }
                 }

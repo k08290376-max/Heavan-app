@@ -16,6 +16,7 @@ struct HeavanApp: App {
                 .environmentObject(lyrics)
                 .environmentObject(appearance)
                 .environmentObject(ui)
+                .environmentObject(player.clock)
         }
     }
 }
