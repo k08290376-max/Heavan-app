@@ -39,6 +39,11 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var order: [Int] = []   // indices dans `queue`, dans l'ordre où ils seront joués
     private var pos = 0             // position actuelle dans `order`
 
+    // Suivi d'écoute (statistiques)
+    private var sessionIndex: Int?
+    private var listened: Double = 0
+    private var lastTickAt: Date?
+
     override init() {
         super.init()
         configureSession()
@@ -129,6 +134,7 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func load(_ song: Song, autoplay: Bool) {
         timer?.invalidate()
+        resetSession()
         do {
             let p = try AVAudioPlayer(contentsOf: song.url)
             p.delegate = self
@@ -310,6 +316,7 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Arrête tout et vide la file.
     func clear() {
+        resetSession()
         timer?.invalidate()
         player?.stop()
         player = nil
@@ -356,7 +363,33 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
             Task { @MainActor in
                 guard let self, let p = self.player else { return }
                 self.currentTime = p.currentTime
+                self.trackTick()
             }
+        }
+    }
+
+    // MARK: - Statistiques d'écoute
+
+    private func resetSession() {
+        sessionIndex = nil
+        listened = 0
+        lastTickAt = nil
+    }
+
+    /// Appelé toutes les 0,5 s : cumule le temps réellement écouté.
+    /// Une écoute est « comptée » après 30 s (ou la moitié d'un titre très court), comme sur Spotify.
+    private func trackTick() {
+        let now = Date()
+        let last = lastTickAt
+        lastTickAt = now
+        guard isPlaying, let song = current, let last else { return }
+        listened += min(now.timeIntervalSince(last), 1.0)
+        let counted = listened >= min(30, max(duration * 0.5, 5))
+        if let i = sessionIndex {
+            StatsStore.shared.update(i, seconds: listened, counted: counted)
+        } else if listened >= 5 {
+            sessionIndex = StatsStore.shared.begin(song, start: now.addingTimeInterval(-listened),
+                                                   seconds: listened, counted: counted)
         }
     }
 
@@ -365,6 +398,7 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             if self.repeatMode == .one {
+                self.resetSession()
                 self.seek(to: 0)
                 self.player?.play()
                 self.isPlaying = true

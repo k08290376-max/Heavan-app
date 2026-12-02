@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 // MARK: - Pages de la bibliothèque
 
 enum LibraryPage: Hashable {
-    case recent, playlists, artists, albums, genres
+    case recent, playlists, artists, albums, genres, stats
 }
 
 enum GroupKind {
@@ -32,6 +32,7 @@ private struct RouteDestinations: ViewModifier {
                 case .artists: GroupListView(kind: .artist)
                 case .albums: AlbumsGridView()
                 case .genres: GroupListView(kind: .genre)
+                case .stats: StatsView()
                 }
             }
     }
@@ -46,6 +47,16 @@ extension View {
 struct LibraryHomeView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var ui: UIState
+    @State private var wrap: WrapRequest?
+
+    /// Le Wrap annuel apparaît en décembre et en janvier (pour l'année qui vient de finir).
+    private var wrapYear: Int? {
+        let c = Calendar.current
+        let m = c.component(.month, from: Date()), y = c.component(.year, from: Date())
+        if m == 12 { return y }
+        if m == 1 { return y - 1 }
+        return nil
+    }
 
     var body: some View {
         NavigationStack(path: $ui.libraryPath) {
@@ -57,6 +68,12 @@ struct LibraryHomeView: View {
                     .padding(.bottom, 8)
 
                 List {
+                    if let y = wrapYear {
+                        Button { wrap = WrapRequest(period: .year(y)) } label: { wrapBanner(y) }
+                            .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
+                    }
+                    entry(.stats, "chart.bar.xaxis", "Statistiques et Wrap", count: nil)
                     entry(.recent, "clock", "Récemment ajoutés", count: nil)
                     entry(.playlists, "music.note.list", "Playlists", count: library.playlists.count)
                     NavigationLink(value: Route.playlist(PlaylistsView.favoritesID)) {
@@ -72,6 +89,26 @@ struct LibraryHomeView: View {
             .toolbar(.hidden, for: .navigationBar)
             .heavanDestinations()
         }
+        .fullScreenCover(item: $wrap) { WrapView(period: $0.period) }
+    }
+
+    private func wrapBanner(_ year: Int) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Ton Wrap \(year) est prêt ✨")
+                    .font(.system(size: 19, weight: .heavy, design: .rounded))
+                Text("Ton année en musique")
+                    .font(.system(size: 14)).opacity(0.85)
+            }
+            Spacer()
+            Image(systemName: "play.circle.fill").font(.system(size: 30))
+        }
+        .foregroundStyle(.white)
+        .padding(18)
+        .background(
+            LinearGradient(colors: [Color(hex: "7C3AED"), Color(hex: "EC4899"), Color(hex: "F59E0B")],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private func entry(_ page: LibraryPage, _ icon: String, _ title: String, count: Int?) -> some View {

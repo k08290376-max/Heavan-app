@@ -7,6 +7,7 @@ struct HeavanApp: App {
     @StateObject private var lyrics = LyricsStore()
     @StateObject private var appearance = AppearanceStore()
     @StateObject private var ui = UIState()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,9 @@ struct HeavanApp: App {
                 .environmentObject(appearance)
                 .environmentObject(ui)
                 .environmentObject(player.clock)
+                .onChange(of: scenePhase) { phase in
+                    if phase != .active { StatsStore.shared.save() }
+                }
         }
     }
 }
