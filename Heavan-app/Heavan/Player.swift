@@ -35,7 +35,9 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var timer: Timer?
     private var sleepTimer: Timer?
-    private var original: [Song] = []
+    // Ordre aléatoire caché : la file affichée ne change jamais (pas de spoil), seul cet ordre sert à choisir le titre suivant
+    private var order: [Int] = []   // indices dans `queue`, dans l'ordre où ils seront joués
+    private var pos = 0             // position actuelle dans `order`
 
     override init() {
         super.init()
@@ -89,22 +91,35 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     // MARK: - Lecture
 
     /// Lance `songs[startIndex]` avec `songs` comme file d'attente.
+    /// En mode aléatoire, la file garde son ordre d'origine : l'ordre de lecture reste secret.
     func play(_ songs: [Song], startAt startIndex: Int = 0, shuffled: Bool = false) {
         guard !songs.isEmpty, songs.indices.contains(startIndex) else { return }
-        original = songs
+        queue = songs
+        index = startIndex
         shuffle = shuffled
-        if shuffled {
-            let first = songs[startIndex]
-            var rest = songs
-            rest.remove(at: startIndex)
-            rest.shuffle()
-            queue = [first] + rest
-            index = 0
-        } else {
-            queue = songs
-            index = startIndex
-        }
+        if shuffled { buildOrder(startingAt: startIndex) } else { order = []; pos = 0 }
         load(queue[index], autoplay: true)
+    }
+
+    /// Mélange caché : le titre de départ en premier, puis les autres au hasard.
+    private func buildOrder(startingAt start: Int) {
+        var rest = Array(queue.indices).filter { $0 != start }
+        rest.shuffle()
+        order = [start] + rest
+        pos = 0
+    }
+
+    /// Passe au titre suivant sans revenir au début. `false` s'il n'y en a plus.
+    private func stepForward() -> Bool {
+        if shuffle {
+            guard pos + 1 < order.count else { return false }
+            pos += 1
+            index = order[pos]
+            return true
+        }
+        guard index + 1 < queue.count else { return false }
+        index += 1
+        return true
     }
 
     func playShuffled(_ songs: [Song]) {
@@ -135,8 +150,7 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
             updateNowPlaying()
         } catch {
             // Fichier illisible : on passe au suivant s'il y en a un
-            if queue.count > 1, index + 1 < queue.count {
-                index += 1
+            if stepForward() {
                 load(queue[index], autoplay: autoplay)
             } else {
                 isPlaying = false
@@ -163,12 +177,21 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func next() {
         guard !queue.isEmpty else { return }
-        if index + 1 < queue.count {
-            index += 1
+        if stepForward() {
             load(queue[index], autoplay: true)
         } else if repeatMode == .all {
-            index = 0
-            load(queue[0], autoplay: true)
+            if shuffle {
+                // Nouveau tour : on remélange, sans rejouer tout de suite le même titre
+                var all = Array(queue.indices)
+                all.shuffle()
+                if all.count > 1, all[0] == index { all.swapAt(0, 1) }
+                order = all
+                pos = 0
+                index = all[0]
+            } else {
+                index = 0
+            }
+            load(queue[index], autoplay: true)
         } else {
             // Fin de la file : on s'arrête sur le dernier titre
             pause()
@@ -178,7 +201,17 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func previous() {
         guard !queue.isEmpty else { return }
-        if currentTime > 3 || index == 0 {
+        if currentTime > 3 {
+            seek(to: 0)
+        } else if shuffle {
+            if pos > 0 {
+                pos -= 1
+                index = order[pos]
+                load(queue[index], autoplay: true)
+            } else {
+                seek(to: 0)
+            }
+        } else if index == 0 {
             seek(to: 0)
         } else {
             index -= 1
@@ -193,17 +226,14 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         updateNowPlaying()
     }
 
+    /// Active/désactive l'aléatoire SANS toucher à la file affichée.
     func toggleShuffle() {
         shuffle.toggle()
-        guard let cur = current else { return }
-        if shuffle {
-            var rest = original.filter { $0.id != cur.id }
-            rest.shuffle()
-            queue = [cur] + rest
-            index = 0
+        if shuffle, !queue.isEmpty, queue.indices.contains(index) {
+            buildOrder(startingAt: index)
         } else {
-            queue = original
-            index = original.firstIndex(where: { $0.id == cur.id }) ?? 0
+            order = []
+            pos = 0
         }
     }
 
@@ -219,17 +249,28 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func playNext(_ song: Song) {
         guard !queue.isEmpty else { play([song]); return }
-        queue.insert(song, at: min(index + 1, queue.count))
+        let at = min(index + 1, queue.count)
+        queue.insert(song, at: at)
+        if shuffle {
+            order = order.map { $0 >= at ? $0 + 1 : $0 }
+            order.insert(at, at: min(pos + 1, order.count))
+        }
     }
 
     func addToQueue(_ song: Song) {
         guard !queue.isEmpty else { play([song]); return }
         queue.append(song)
+        if shuffle {
+            // Glissé au hasard parmi les titres restants
+            let from = min(pos + 1, order.count)
+            order.insert(queue.count - 1, at: Int.random(in: from...order.count))
+        }
     }
 
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
         index = i
+        if shuffle, let k = order.firstIndex(of: i) { pos = k }
         load(queue[i], autoplay: true)
     }
 
@@ -246,17 +287,25 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Retire un titre de la file (ex. fichier supprimé).
     func remove(songID: String) {
-        original.removeAll { $0.id == songID }
         guard let i = queue.firstIndex(where: { $0.id == songID }) else { return }
         let wasCurrent = current?.id == songID
         queue.remove(at: i)
         if queue.isEmpty { clear(); return }
-        if i < index {
-            index -= 1
+
+        if shuffle {
+            if let k = order.firstIndex(of: i) {
+                order.remove(at: k)
+                if k < pos { pos -= 1 }
+            }
+            order = order.map { $0 > i ? $0 - 1 : $0 }
+            pos = min(max(pos, 0), max(order.count - 1, 0))
+            index = order.isEmpty ? min(i, queue.count - 1) : order[pos]
         } else if wasCurrent {
             index = min(i, queue.count - 1)
-            load(queue[index], autoplay: isPlaying)
+        } else if i < index {
+            index -= 1
         }
+        if wasCurrent { load(queue[index], autoplay: isPlaying) }
     }
 
     /// Arrête tout et vide la file.
@@ -267,7 +316,8 @@ final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
         current = nil
         isPlaying = false
         queue = []
-        original = []
+        order = []
+        pos = 0
         index = 0
         currentTime = 0
         duration = 0

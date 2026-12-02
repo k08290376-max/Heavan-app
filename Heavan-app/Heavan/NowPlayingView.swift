@@ -349,21 +349,44 @@ struct QueueView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(Array(player.queue.enumerated()), id: \.offset) { i, s in
-                    Button { player.jump(to: i) } label: {
-                        HStack(spacing: 12) {
-                            ArtworkView(song: s, size: 40, corner: 6)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(s.title).font(.system(size: 15, weight: i == player.index ? .semibold : .regular))
-                                    .foregroundStyle(i == player.index ? Theme.accent : Color.primary).lineLimit(1)
-                                Text(s.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            ScrollViewReader { proxy in
+                List {
+                    ForEach(Array(player.queue.enumerated()), id: \.offset) { i, s in
+                        Button { player.jump(to: i) } label: {
+                            HStack(spacing: 12) {
+                                ArtworkView(song: s, size: 40, corner: 6)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(s.title).font(.system(size: 15, weight: i == player.index ? .semibold : .regular))
+                                        .foregroundStyle(i == player.index ? Theme.accent : Color.primary).lineLimit(1)
+                                    Text(s.artist).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                if i == player.index {
+                                    Image(systemName: "waveform").foregroundStyle(Theme.accent)
+                                }
                             }
                         }
+                        .id(i)
+                    }
+                }
+                .listStyle(.plain)
+                .onAppear {
+                    // On ouvre directement sur le titre qui joue
+                    let target = player.index
+                    proxy.scrollTo(target, anchor: .center)
+                    Task {
+                        try? await Task.sleep(nanoseconds: 200_000_000)
+                        proxy.scrollTo(target, anchor: .center)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            withAnimation { proxy.scrollTo(player.index, anchor: .center) }
+                        } label: { Image(systemName: "scope") }
                     }
                 }
             }
-            .listStyle(.plain)
             .navigationTitle("File d'attente")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
