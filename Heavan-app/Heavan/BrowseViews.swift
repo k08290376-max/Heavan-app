@@ -105,21 +105,42 @@ struct GroupListView: View {
     @State private var search = ""
     @AppStorage("artistsAscending") private var artistsAsc = true
     @AppStorage("genresAscending") private var genresAsc = true
+    @AppStorage("artistsSort") private var artistsSortRaw = "name"
+    @AppStorage("genresSort") private var genresSortRaw = "count"
 
     private var ascending: Bool { kind == .artist ? artistsAsc : genresAsc }
 
-    private func toggleOrder() {
-        if kind == .artist { artistsAsc.toggle() } else { genresAsc.toggle() }
+    /// true = classés par nombre de titres, false = ordre alphabétique
+    private var byCount: Bool { (kind == .artist ? artistsSortRaw : genresSortRaw) == "count" }
+
+    private var sortBinding: Binding<String> {
+        kind == .artist ? $artistsSortRaw : $genresSortRaw
+    }
+
+    private var ascendingBinding: Binding<Bool> {
+        kind == .artist ? $artistsAsc : $genresAsc
     }
 
     private var groups: [SongGroup] {
         let base = kind == .artist ? library.artists : library.genres   // déjà triés A → Z
-        let all = ascending ? base : Array(base.reversed())
+        var all: [SongGroup]
+        if byCount {
+            // Le plus de titres d'abord (ou l'inverse) ; à égalité : ordre alphabétique
+            all = base.sorted { l, r in
+                if l.songs.count != r.songs.count {
+                    return ascending ? l.songs.count > r.songs.count : l.songs.count < r.songs.count
+                }
+                return Collate.compare(l.name.sortKey, r.name.sortKey) == .orderedAscending
+            }
+        } else {
+            all = ascending ? base : Array(base.reversed())
+        }
         let q = search.sortKey
         return q.isEmpty ? all : all.filter { $0.name.sortKey.contains(q) }
     }
 
     private var sections: [(String, [SongGroup])] {
+        if byCount { return groups.isEmpty ? [] : [("", groups)] }
         var out: [(String, [SongGroup])] = []
         for g in groups {
             let l = SongSorter.letter(g.name.sortKey)
@@ -156,17 +177,19 @@ struct GroupListView: View {
                                         .listRowSeparator(.hidden)
                                     }
                                 } header: {
-                                    Text(letter)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Theme.accent)
-                                        .id(letter)
+                                    if !letter.isEmpty {
+                                        Text(letter)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Theme.accent)
+                                            .id(letter)
+                                    }
                                 }
                             }
                         }
                         .listStyle(.plain)
                         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Rechercher")
 
-                        if sections.count > 1 {
+                        if sections.count > 1 && !byCount {
                             IndexBar(letters: sections.map(\.0)) { proxy.scrollTo($0, anchor: .top) }
                                 .padding(.trailing, 2)
                         }
@@ -178,10 +201,19 @@ struct GroupListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button { toggleOrder() } label: {
+                Menu {
+                    Picker("Trier par", selection: sortBinding) {
+                        Text("Ordre alphabétique").tag("name")
+                        Text("Nombre de titres").tag("count")
+                    }
+                    Picker("Ordre", selection: ascendingBinding) {
+                        Text(byCount ? "Le plus de titres d'abord" : "A → Z").tag(true)
+                        Text(byCount ? "Le moins de titres d'abord" : "Z → A").tag(false)
+                    }
+                } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: ascending ? "arrow.up" : "arrow.down")
-                        Text(ascending ? "A → Z" : "Z → A")
+                        Image(systemName: "arrow.up.arrow.down")
+                        Text(byCount ? "Titres" : (ascending ? "A → Z" : "Z → A"))
                     }
                     .font(.system(size: 14, weight: .medium))
                 }
@@ -665,18 +697,72 @@ struct PlaylistsView: View {
     }
 }
 
+enum PlaylistSort: String, CaseIterable, Identifiable {
+    case manual, artist, title, album
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .manual: return "Ordre d'ajout (à ma façon)"
+        case .artist: return "Artiste"
+        case .title: return "Ordre alphabétique"
+        case .album: return "Album"
+        }
+    }
+
+    func directionLabel(_ ascending: Bool) -> String {
+        switch self {
+        case .manual: return ascending ? "Du premier ajouté au dernier" : "Du dernier ajouté au premier"
+        default: return ascending ? "A → Z" : "Z → A"
+        }
+    }
+}
+
 struct PlaylistDetailView: View {
     let playlistID: UUID
     @EnvironmentObject var library: Library
     @State private var renaming = false
     @State private var name = ""
+    @AppStorage private var sortRaw: String
+    @AppStorage private var ascending: Bool
+
+    init(playlistID: UUID) {
+        self.playlistID = playlistID
+        let fav = playlistID == PlaylistsView.favoritesID
+        _sortRaw = AppStorage(wrappedValue: fav ? PlaylistSort.title.rawValue : PlaylistSort.manual.rawValue,
+                              "playlistSort.\(playlistID.uuidString)")
+        _ascending = AppStorage(wrappedValue: true, "playlistAsc.\(playlistID.uuidString)")
+    }
 
     private var isFavorites: Bool { playlistID == PlaylistsView.favoritesID }
     private var playlist: Playlist? { library.playlists.first { $0.id == playlistID } }
 
+    private var sort: PlaylistSort {
+        let s = PlaylistSort(rawValue: sortRaw) ?? .manual
+        // Les favoris n'ont pas d'ordre manuel
+        return (isFavorites && s == .manual) ? .title : s
+    }
+
+    private var options: [PlaylistSort] {
+        isFavorites ? [.title, .artist, .album] : PlaylistSort.allCases
+    }
+
     private var songs: [Song] {
-        isFavorites ? SongSorter.sorted(library.favoriteSongs, by: .title)
-                    : library.songs(ids: playlist?.songIDs ?? [])
+        let base = isFavorites ? library.favoriteSongs : library.songs(ids: playlist?.songIDs ?? [])
+        switch sort {
+        case .manual: return ascending ? base : Array(base.reversed())
+        case .artist: return SongSorter.sorted(base, by: .artist, ascending: ascending)
+        case .title: return SongSorter.sorted(base, by: .title, ascending: ascending)
+        case .album: return SongSorter.sorted(base, by: .album, ascending: ascending)
+        }
+    }
+
+    /// On ne peut déplacer les titres à la main que dans l'ordre d'ajout normal.
+    private var canMove: Bool { !isFavorites && sort == .manual && ascending }
+
+    private var moveAction: ((IndexSet, Int) -> Void)? {
+        guard canMove else { return nil }
+        return { from, to in library.moveSongs(in: playlistID, from: from, to: to) }
     }
 
     var body: some View {
@@ -704,14 +790,31 @@ struct PlaylistDetailView: View {
                 }
                 for i in offsets { library.remove(songID: songs[i].id, from: playlistID) }
             }
-            .onMove { from, to in
-                if !isFavorites { library.moveSongs(in: playlistID, from: from, to: to) }
-            }
+            .onMove(perform: moveAction)
         }
         .listStyle(.plain)
         .navigationTitle(isFavorites ? "Favoris" : (playlist?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Picker("Trier par", selection: Binding(
+                        get: { sort.rawValue },
+                        set: { sortRaw = $0; ascending = true }
+                    )) {
+                        ForEach(options) { o in Text(o.label).tag(o.rawValue) }
+                    }
+                    Picker("Ordre", selection: $ascending) {
+                        Text(sort.directionLabel(true)).tag(true)
+                        Text(sort.directionLabel(false)).tag(false)
+                    }
+                    if !isFavorites && !canMove {
+                        Text("Pour réarranger à la main : « Ordre d'ajout », du premier au dernier.")
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                }
+            }
             if !isFavorites {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { name = playlist?.name ?? ""; renaming = true } label: { Image(systemName: "pencil") }
