@@ -254,14 +254,21 @@ struct MiniPlayer: View {
     var onTap: () -> Void
     @EnvironmentObject var player: Player
 
+    private var idle: Bool { player.current == nil }
+
     var body: some View {
         HStack(spacing: 12) {
             ArtworkView(song: player.current, size: 46, corner: 10)
             VStack(alignment: .leading, spacing: 2) {
-                Text(player.current?.title ?? "")
-                    .font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                Text(player.current?.artist ?? "")
-                    .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+                if idle {
+                    Text("Aucune lecture")
+                        .font(.system(size: 19, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                } else {
+                    Text(player.current?.title ?? "")
+                        .font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                    Text(player.current?.artist ?? "")
+                        .font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             Button { player.previous() } label: {
@@ -277,6 +284,8 @@ struct MiniPlayer: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
+        .disabled(idle)
+        .opacity(idle ? 0.55 : 1)
         .padding(.leading, 10).padding(.trailing, 16).padding(.vertical, 8)
         .glassCapsule()
         .contentShape(Capsule())

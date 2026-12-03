@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 // MARK: - Pages de la bibliothèque
 
 enum LibraryPage: Hashable {
-    case recent, playlists, artists, albums, genres, stats
+    case recent, playlists, artists, albums, genres, stats, songs
 }
 
 enum GroupKind {
@@ -33,6 +33,7 @@ private struct RouteDestinations: ViewModifier {
                 case .albums: AlbumsGridView()
                 case .genres: GroupListView(kind: .genre)
                 case .stats: StatsView()
+                case .songs: SongsView()
                 }
             }
     }
@@ -48,6 +49,7 @@ struct LibraryHomeView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var ui: UIState
     @State private var wrap: WrapRequest?
+    @State private var importing = false
 
     /// Le Wrap annuel apparaît en décembre et en janvier (pour l'année qui vient de finir).
     private var wrapYear: Int? {
@@ -60,36 +62,149 @@ struct LibraryHomeView: View {
 
     var body: some View {
         NavigationStack(path: $ui.libraryPath) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Bibliothèque")
-                    .font(.system(size: 38, weight: .heavy))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 62)
-                    .padding(.bottom, 8)
-
-                List {
-                    if let y = wrapYear {
-                        Button { wrap = WrapRequest(period: .year(y)) } label: { wrapBanner(y) }
-                            .buttonStyle(.plain)
-                            .listRowSeparator(.hidden)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if library.songs.isEmpty {
+                        emptyBlock
+                    } else {
+                        if let y = wrapYear {
+                            Button { wrap = WrapRequest(period: .year(y)) } label: { wrapBanner(y) }
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 16)
+                                .padding(.bottom, 8)
+                        }
+                        rows
+                        recents
                     }
-                    entry(.stats, "chart.bar.xaxis", "Statistiques et Wrap", count: nil)
-                    entry(.recent, "clock", "Récemment ajoutés", count: nil)
-                    entry(.playlists, "music.note.list", "Playlists", count: library.playlists.count)
-                    NavigationLink(value: Route.playlist(PlaylistsView.favoritesID)) {
-                        row("heart", "Favoris", count: library.favoriteSongs.count)
-                    }
-                    .listRowSeparator(.hidden)
-                    entry(.artists, "music.mic", "Artistes", count: library.artists.count)
-                    entry(.albums, "square.stack", "Albums", count: library.albums.count)
-                    entry(.genres, "guitars", "Genres", count: library.genres.count)
                 }
-                .listStyle(.plain)
             }
             .toolbar(.hidden, for: .navigationBar)
             .heavanDestinations()
         }
         .fullScreenCover(item: $wrap) { WrapView(period: $0.period) }
+        .fileImporter(isPresented: $importing,
+                      allowedContentTypes: [.mp3, .folder],
+                      allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                Task { await library.importFiles(urls) }
+            }
+        }
+    }
+
+    // MARK: Haut : gros titre + bouton +
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            Text("Bibliothèque")
+                .font(.system(size: 38, weight: .heavy))
+            Spacer()
+            Button { importing = true } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(width: 50, height: 50)
+                    .glassCircle()
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: Aucun titre
+
+    private var emptyBlock: some View {
+        VStack(spacing: 12) {
+            if library.isScanning {
+                ProgressView(value: library.scanProgress).frame(width: 180)
+                Text("Lecture de ta bibliothèque…")
+                    .font(.system(size: 15)).foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "music.note.house")
+                    .font(.system(size: 44, weight: .light)).foregroundStyle(.secondary)
+                Text("Aucune musique")
+                    .font(.system(size: 24, weight: .semibold)).foregroundStyle(.secondary)
+                Text("Appuie sur + pour ajouter tes MP3, ou copie-les dans Heavan depuis l'app Fichiers.")
+                    .font(.system(size: 14)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal, 40)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 220)
+    }
+
+    // MARK: Liste
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            line(Route.playlist(PlaylistsView.favoritesID), "heart", "Favoris")
+            line(LibraryPage.playlists, "music.note.list", "Playlists")
+            line(LibraryPage.artists, "music.mic", "Artistes")
+            line(LibraryPage.albums, "square.stack", "Albums")
+            line(LibraryPage.genres, "guitars", "Genres")
+            line(LibraryPage.songs, "music.note", "Titres")
+            line(LibraryPage.recent, "clock", "Récemment ajoutés")
+            line(LibraryPage.stats, "chart.bar.xaxis", "Statistiques et Wrap", last: true)
+        }
+    }
+
+    private func line<V: Hashable>(_ value: V, _ icon: String, _ title: String, last: Bool = false) -> some View {
+        VStack(spacing: 0) {
+            NavigationLink(value: value) {
+                HStack(spacing: 16) {
+                    Image(systemName: icon)
+                        .font(.system(size: 22))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 34)
+                    Text(title).font(.system(size: 24))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 15)
+                .padding(.horizontal, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !last { Divider().padding(.leading, 66) }
+        }
+    }
+
+    // MARK: Récents (grille de pochettes)
+
+    private var recents: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Récents")
+                .font(.system(size: 30, weight: .heavy))
+                .padding(.top, 26)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 18) {
+                ForEach(library.recentAlbums) { g in
+                    NavigationLink(value: Route.album(g)) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Color.clear
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    GeometryReader { geo in
+                                        ArtworkView(song: g.songs.first, size: geo.size.width, corner: 18)
+                                    }
+                                }
+                            Text(g.name)
+                                .font(.system(size: 17, weight: .semibold)).lineLimit(1)
+                            Text(g.artistName.isEmpty ? "Artiste inconnu" : g.artistName)
+                                .font(.system(size: 16)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 24)
     }
 
     private func wrapBanner(_ year: Int) -> some View {
@@ -109,28 +224,6 @@ struct LibraryHomeView: View {
             LinearGradient(colors: [Color(hex: "7C3AED"), Color(hex: "EC4899"), Color(hex: "F59E0B")],
                            startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-    }
-
-    private func entry(_ page: LibraryPage, _ icon: String, _ title: String, count: Int?) -> some View {
-        NavigationLink(value: page) { row(icon, title, count: count) }
-            .listRowSeparator(.hidden)
-    }
-
-    private func row(_ icon: String, _ title: String, count: Int?) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: icon)
-                .font(.system(size: 18))
-                .frame(width: 44, height: 44)
-                .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .foregroundStyle(Theme.accent)
-            Text(title).font(.system(size: 17))
-            Spacer()
-            if let count {
-                Text("\(count)").font(.system(size: 14).monospacedDigit()).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 4)
-        .contentShape(Rectangle())
     }
 }
 

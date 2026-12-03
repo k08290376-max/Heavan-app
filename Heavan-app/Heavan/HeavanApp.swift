@@ -62,12 +62,11 @@ struct AppRoot: View {
 // MARK: - État d'interface partagé
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case songs, library, settings
+    case library, settings
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .songs: return "Titres"
         case .library: return "Bibliothèque"
         case .settings: return "Réglages"
         }
@@ -75,8 +74,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .songs: return "music.note"
-        case .library: return "square.stack"
+        case .library: return "music.note.house.fill"
         case .settings: return "gearshape"
         }
     }
@@ -84,7 +82,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 
 @MainActor
 final class UIState: ObservableObject {
-    @Published var tab: AppTab = .songs
+    @Published var tab: AppTab = .library
     @Published var searchActive = false
     @Published var showNowPlaying = false
     @Published var libraryPath = NavigationPath()
@@ -115,7 +113,7 @@ final class UIState: ObservableObject {
     }
 }
 
-// MARK: - Racine : trois écrans + barre flottante
+// MARK: - Racine : deux écrans + barre flottante
 
 struct RootView: View {
     @EnvironmentObject var ui: UIState
@@ -123,10 +121,6 @@ struct RootView: View {
     var body: some View {
         // Les écrans restent en vie : on retrouve sa place et sa recherche en changeant d'onglet
         ZStack {
-            SongsView()
-                .opacity(ui.tab == .songs ? 1 : 0)
-                .allowsHitTesting(ui.tab == .songs)
-                .accessibilityHidden(ui.tab != .songs)
             LibraryHomeView()
                 .opacity(ui.tab == .library ? 1 : 0)
                 .allowsHitTesting(ui.tab == .library)
@@ -162,9 +156,7 @@ struct BottomChrome: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            if player.current != nil {
-                MiniPlayer { ui.showNowPlaying = true }
-            }
+            MiniPlayer { if player.current != nil { ui.showNowPlaying = true } }
 
             HStack(spacing: 12) {
                 HStack(spacing: 0) {
@@ -172,15 +164,15 @@ struct BottomChrome: View {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) { ui.tab = t }
                         } label: {
-                            VStack(spacing: 3) {
-                                Image(systemName: t.icon).font(.system(size: 21, weight: .medium))
-                                Text(t.title).font(.system(size: 11, weight: .semibold))
+                            VStack(spacing: 4) {
+                                Image(systemName: t.icon).font(.system(size: 24, weight: .medium))
+                                Text(t.title).font(.system(size: 13, weight: .semibold))
                             }
                             .foregroundStyle(ui.tab == t ? Theme.accent : Color.primary)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 10)
                             .background {
-                                if ui.tab == t { Capsule().fill(Color.primary.opacity(0.1)) }
+                                if ui.tab == t { Capsule().fill(Color(UIColor.systemBackground).opacity(0.6)) }
                             }
                         }
                         .buttonStyle(.plain)
@@ -190,7 +182,9 @@ struct BottomChrome: View {
                 .glassCapsule()
 
                 Button {
-                    ui.tab = .songs
+                    // La recherche se fait dans la page Titres
+                    ui.tab = .library
+                    ui.libraryPath = NavigationPath([LibraryPage.songs])
                     ui.searchActive = true
                 } label: {
                     Image(systemName: "magnifyingglass")

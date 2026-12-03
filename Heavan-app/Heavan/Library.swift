@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor
 final class Library: ObservableObject {
     @Published var songs: [Song] = [] {
-        didSet { _artists = nil; _albums = nil; _genres = nil }
+        didSet { _artists = nil; _albums = nil; _genres = nil; _recentAlbums = nil }
     }
     @Published var playlists: [Playlist] = []
     @Published var favorites: Set<String> = []
@@ -16,6 +16,7 @@ final class Library: ObservableObject {
     private var _artists: [SongGroup]?
     private var _albums: [SongGroup]?
     private var _genres: [SongGroup]?
+    private var _recentAlbums: [SongGroup]?
     private var songIndex: [String: Song] = [:]
 
     private var cacheURL: URL { Paths.support.appendingPathComponent("library.json") }
@@ -89,6 +90,15 @@ final class Library: ObservableObject {
             return SongGroup(id: "album:" + key, name: names[key] ?? key, artistName: artist, songs: value)
         }
         .sorted { Collate.compare($0.name.sortKey, $1.name.sortKey) == .orderedAscending }
+    }
+
+    /// Les albums ajoutés le plus récemment (pour la grille « Récents »).
+    var recentAlbums: [SongGroup] {
+        if let r = _recentAlbums { return r }
+        func newest(_ g: SongGroup) -> Date { g.songs.map(\.dateAdded).max() ?? .distantPast }
+        let list = Array(albums.sorted { newest($0) > newest($1) }.prefix(12))
+        _recentAlbums = list
+        return list
     }
 
     var genres: [SongGroup] {

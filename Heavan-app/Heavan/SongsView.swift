@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct SongsView: View {
     @EnvironmentObject var library: Library
     @EnvironmentObject var ui: UIState
+    @Environment(\.dismiss) private var dismiss
 
     @AppStorage("songSort") private var sortRaw = SongSort.title.rawValue
     @AppStorage("songAscending") private var ascending = true
@@ -48,7 +49,12 @@ struct SongsView: View {
                 list
             }
         }
-        .onAppear { rebuild() }
+        .onAppear {
+            rebuild()
+            if ui.searchActive { searchFocused = true }
+        }
+        .onDisappear { ui.searchActive = false }
+        .toolbar(.hidden, for: .navigationBar)
         .onChange(of: library.songs) { _ in rebuild() }
         .onChange(of: search) { _ in rebuild() }
         .onChange(of: ascending) { _ in rebuild() }
@@ -66,9 +72,15 @@ struct SongsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center) {
-                Text("Titres")
-                    .font(.system(size: 38, weight: .heavy))
+            HStack(alignment: .center, spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 46, height: 46)
+                        .glassCircle()
+                }
+                .buttonStyle(.plain)
                 Spacer()
                 if !library.songs.isEmpty {
                     Button {
@@ -99,6 +111,9 @@ struct SongsView: View {
                 }
             }
             .padding(.top, 4)
+
+            Text("Titres")
+                .font(.system(size: 38, weight: .heavy))
 
             if ui.searchActive {
                 searchField
