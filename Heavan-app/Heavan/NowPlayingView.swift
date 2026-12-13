@@ -225,6 +225,16 @@ struct NowPlayingView: View {
             Button { player.addToQueue(s) } label: { Label("Ajouter à la file", systemImage: "text.append") }
             Button { player.playNext(s) } label: { Label("Lire ensuite", systemImage: "text.insert") }
             Menu {
+                Picker("Égaliseur", selection: $player.eqPreset) {
+                    ForEach(EQPreset.allCases) { p in
+                        Label(p.label, systemImage: p.icon).tag(p)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Égaliseur", systemImage: "slider.vertical.3")
+            }
+            Menu {
                 ForEach([15, 30, 45, 60], id: \.self) { m in
                     Button("\(m) min") { player.setSleep(minutes: m) }
                 }
@@ -346,13 +356,17 @@ struct NowPlayingView: View {
 struct QueueView: View {
     @EnvironmentObject var player: Player
     @Environment(\.dismiss) var dismiss
+    @State private var editMode: EditMode = .inactive
+    @State private var confirmClear = false
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
                     ForEach(Array(player.queue.enumerated()), id: \.offset) { i, s in
-                        Button { player.jump(to: i) } label: {
+                        Button {
+                            if editMode == .inactive { player.jump(to: i) }
+                        } label: {
                             HStack(spacing: 12) {
                                 ArtworkView(song: s, size: 40, corner: 6)
                                 VStack(alignment: .leading, spacing: 2) {
@@ -365,11 +379,39 @@ struct QueueView: View {
                                     Image(systemName: "waveform").foregroundStyle(Theme.accent)
                                 }
                             }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .id(i)
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { player.remove(at: i) } label: {
+                                Label("Retirer", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            if i != player.index {
+                                Button { player.moveToPlayNext(i) } label: {
+                                    Label("Lire ensuite", systemImage: "text.insert")
+                                }
+                                .tint(.orange)
+                            }
+                        }
                     }
+                    .onDelete { offsets in
+                        // Du bas vers le haut pour ne pas décaler les positions
+                        for i in offsets.sorted(by: >) { player.remove(at: i) }
+                    }
+                    .onMove { source, destination in
+                        player.moveInQueue(from: source, to: destination)
+                    }
+
+                    Color.clear.frame(height: 30)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(true)
+                        .deleteDisabled(true)
                 }
                 .listStyle(.plain)
+                .environment(\.editMode, $editMode)
                 .onAppear {
                     // On ouvre directement sur le titre qui joue
                     let target = player.index
@@ -381,15 +423,36 @@ struct QueueView: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
-                        Button {
-                            withAnimation { proxy.scrollTo(player.index, anchor: .center) }
-                        } label: { Image(systemName: "scope") }
+                        HStack(spacing: 14) {
+                            if editMode == .inactive {
+                                Button {
+                                    withAnimation { proxy.scrollTo(player.index, anchor: .center) }
+                                } label: { Image(systemName: "scope") }
+                            }
+                            Button(editMode == .active ? "OK" : "Modifier") {
+                                withAnimation { editMode = (editMode == .active ? .inactive : .active) }
+                            }
+                        }
                     }
                 }
             }
             .navigationTitle("File d'attente")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .bottomBar) {
+                    if editMode == .active, !player.queue.isEmpty {
+                        Button("Vider la file", role: .destructive) { confirmClear = true }
+                    }
+                }
+            }
+            .confirmationDialog("Vider toute la file d'attente ?", isPresented: $confirmClear, titleVisibility: .visible) {
+                Button("Vider et arrêter la lecture", role: .destructive) {
+                    player.clear()
+                    dismiss()
+                }
+                Button("Annuler", role: .cancel) {}
+            }
         }
     }
 }

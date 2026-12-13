@@ -160,11 +160,13 @@ enum SongSorter {
         }
 
         var result: [SongSection] = []
+        var currentTitle = ""
         var currentID = ""
+        var seen = Set<String>()
         var bucket: [Song] = []
 
         func flush() {
-            if !bucket.isEmpty { result.append(SongSection(id: currentID, title: currentID, songs: bucket)) }
+            if !bucket.isEmpty { result.append(SongSection(id: currentID, title: currentTitle, songs: bucket)) }
             bucket = []
         }
 
@@ -176,9 +178,12 @@ enum SongSorter {
             case .album: sectionID = letter(k.al)
             case .dateAdded: sectionID = dateTitle(k.song.dateAdded)
             }
-            if sectionID != currentID {
+            if sectionID != currentTitle {
                 flush()
-                currentID = sectionID
+                currentTitle = sectionID
+                // Deux sections avec la même lettre (ordre de tri non contigu) doivent avoir des identifiants différents
+                currentID = seen.contains(sectionID) ? sectionID + "\u{200B}" + String(result.count) : sectionID
+                seen.insert(sectionID)
             }
             bucket.append(k.song)
         }
@@ -193,7 +198,10 @@ enum SongSorter {
 
     static func letter(_ key: String) -> String {
         guard let c = key.first else { return "#" }
-        let s = String(c).uppercased()
+        var s = String(String(c).uppercased().prefix(1))
+        // Lettres qui ne se décomposent pas en « lettre + accent » : on les range avec leur lettre de base
+        let base: [String: String] = ["Đ": "D", "Ð": "D", "Ø": "O", "Ł": "L", "Æ": "A", "Œ": "O", "Þ": "T", "Ħ": "H", "Ŋ": "N"]
+        if let b = base[s] { s = b }
         let isLetter = s.unicodeScalars.first.map { CharacterSet.letters.contains($0) } ?? false
         return isLetter ? s : "#"
     }

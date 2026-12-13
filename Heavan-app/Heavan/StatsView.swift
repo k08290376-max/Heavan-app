@@ -102,6 +102,7 @@ struct StatsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .padding(.bottom, 60)
         }
         .navigationTitle("Statistiques")
         .navigationBarTitleDisplayMode(.inline)

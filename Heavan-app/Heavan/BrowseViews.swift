@@ -77,6 +77,7 @@ struct LibraryHomeView: View {
                         rows
                         recents
                     }
+                    Color.clear.frame(height: 60)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -274,7 +275,13 @@ struct GroupListView: View {
         var out: [(String, [SongGroup])] = []
         for g in groups {
             let l = SongSorter.letter(g.name.sortKey)
-            if out.last?.0 == l { out[out.count - 1].1.append(g) } else { out.append((l, [g])) }
+            if let last = out.last, String(last.0.prefix(1)) == l {
+                out[out.count - 1].1.append(g)
+            } else {
+                // Même lettre revenue plus loin : identifiant différent pour éviter les doublons d'affichage
+                let id = out.contains(where: { String($0.0.prefix(1)) == l }) ? l + "\u{200B}" + String(out.count) : l
+                out.append((id, [g]))
+            }
         }
         return out
     }
@@ -308,13 +315,14 @@ struct GroupListView: View {
                                     }
                                 } header: {
                                     if !letter.isEmpty {
-                                        Text(letter)
+                                        Text(String(letter.prefix(1)))
                                             .font(.system(size: 13, weight: .semibold))
                                             .foregroundStyle(Theme.accent)
                                             .id(letter)
                                     }
                                 }
                             }
+                            ListBottomSpace()
                         }
                         .listStyle(.plain)
                         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Rechercher")
@@ -431,6 +439,7 @@ struct AlbumsGridView: View {
                         }
                     }
                     .padding(16)
+                    .padding(.bottom, 60)
                 }
                 .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Rechercher")
             }
@@ -561,6 +570,7 @@ struct GroupDetailView: View {
                     .foregroundStyle(.secondary)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 20, trailing: 16))
+                ListBottomSpace()
             }
             .listStyle(.plain)
         }
@@ -780,6 +790,7 @@ struct PlaylistsView: View {
                     }
                 }
                 .listRowSeparator(.hidden)
+                ListBottomSpace()
             }
             .listStyle(.plain)
             .alert("Nouvelle playlist", isPresented: $creating) {
@@ -921,6 +932,7 @@ struct PlaylistDetailView: View {
                 for i in offsets { library.remove(songID: songs[i].id, from: playlistID) }
             }
             .onMove(perform: moveAction)
+            ListBottomSpace()
         }
         .listStyle(.plain)
         .navigationTitle(isFavorites ? "Favoris" : (playlist?.name ?? ""))

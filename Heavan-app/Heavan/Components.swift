@@ -20,6 +20,19 @@ extension View {
     }
 }
 
+// MARK: - Marge de fin de liste (le dernier titre doit pouvoir remonter au-dessus de la barre du bas)
+
+struct ListBottomSpace: View {
+    var body: some View {
+        Color.clear
+            .frame(height: 60)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            .allowsHitTesting(false)
+    }
+}
+
 // MARK: - Pochette
 
 struct ArtworkView: View {
@@ -77,6 +90,7 @@ struct SongRow: View {
     @EnvironmentObject var ui: UIState
     @State private var addToPlaylist = false
     @State private var editingTags = false
+    @State private var confirmDelete = false
 
     private var isCurrent: Bool { player.current?.id == song.id }
 
@@ -127,6 +141,39 @@ struct SongRow: View {
             }
         }
         .contextMenu { if !ui.selecting { actions } }
+        // Glisser vers la gauche : playlist / lire ensuite
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !ui.selecting {
+                Button { addToPlaylist = true } label: {
+                    Label("Playlist", systemImage: "music.note.list")
+                }
+                .tint(Theme.accent)
+                Button {
+                    player.playNext(song)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                } label: {
+                    Label("Lire ensuite", systemImage: "text.insert")
+                }
+                .tint(.orange)
+            }
+        }
+        // Glisser vers la droite : supprimer
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if !ui.selecting {
+                Button(role: .destructive) { confirmDelete = true } label: {
+                    Label("Supprimer", systemImage: "trash")
+                }
+            }
+        }
+        .confirmationDialog("Supprimer « \(song.title) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Supprimer de la bibliothèque", role: .destructive) {
+                player.remove(songID: song.id)
+                library.delete(song)
+            }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Le fichier MP3 sera supprimé de Heavan.")
+        }
         .sheet(isPresented: $addToPlaylist) {
             PlaylistPicker(songIDs: [song.id])
                 .presentationDetents([.medium])

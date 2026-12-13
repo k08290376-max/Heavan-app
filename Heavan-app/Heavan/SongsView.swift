@@ -198,6 +198,7 @@ struct SongsView: View {
                             }
                         }
                     }
+                    ListBottomSpace()
                 }
                 .listStyle(.plain)
 
@@ -215,15 +216,27 @@ struct SongsView: View {
 // MARK: - Index alphabétique
 
 struct IndexBar: View {
-    let letters: [String]
+    let letters: [String]            // identifiants des sections
     var onSelect: (String) -> Void
     @State private var last = ""
 
+    /// Une seule entrée par lettre affichée (le premier identifiant de chaque lettre).
+    private var shown: [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for id in letters {
+            let l = String(id.prefix(1))
+            if seen.insert(l).inserted { out.append(id) }
+        }
+        return out
+    }
+
     var body: some View {
+        let items = shown
         GeometryReader { geo in
             VStack(spacing: 0) {
-                ForEach(letters, id: \.self) { l in
-                    Text(l)
+                ForEach(items, id: \.self) { l in
+                    Text(String(l.prefix(1)))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                         .frame(maxHeight: .infinity)
@@ -233,13 +246,13 @@ struct IndexBar: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0).onChanged { value in
-                    guard !letters.isEmpty else { return }
-                    let step = geo.size.height / CGFloat(letters.count)
-                    let i = min(max(Int(value.location.y / step), 0), letters.count - 1)
-                    if letters[i] != last {
-                        last = letters[i]
+                    guard !items.isEmpty else { return }
+                    let step = geo.size.height / CGFloat(items.count)
+                    let i = min(max(Int(value.location.y / step), 0), items.count - 1)
+                    if items[i] != last {
+                        last = items[i]
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onSelect(letters[i])
+                        onSelect(items[i])
                     }
                 }
                 .onEnded { _ in last = "" }
@@ -270,6 +283,7 @@ struct RecentView: View {
                     SongRow(song: song, songs: songs)
                         .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
+                ListBottomSpace()
             }
             .listStyle(.plain)
         }
