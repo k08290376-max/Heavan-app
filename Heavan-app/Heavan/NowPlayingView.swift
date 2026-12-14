@@ -225,16 +225,6 @@ struct NowPlayingView: View {
             Button { player.addToQueue(s) } label: { Label("Ajouter à la file", systemImage: "text.append") }
             Button { player.playNext(s) } label: { Label("Lire ensuite", systemImage: "text.insert") }
             Menu {
-                Picker("Égaliseur", selection: $player.eqPreset) {
-                    ForEach(EQPreset.allCases) { p in
-                        Label(p.label, systemImage: p.icon).tag(p)
-                    }
-                }
-                .pickerStyle(.inline)
-            } label: {
-                Label("Égaliseur", systemImage: "slider.vertical.3")
-            }
-            Menu {
                 ForEach([15, 30, 45, 60], id: \.self) { m in
                     Button("\(m) min") { player.setSleep(minutes: m) }
                 }

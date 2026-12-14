@@ -126,7 +126,7 @@ struct FontDesignModifier: ViewModifier {
 struct SettingsView: View {
     var showsDone = true
     @EnvironmentObject var library: Library
-    @EnvironmentObject var player: Player
+    @EnvironmentObject var ui: UIState
     @State private var importing = false
     @Environment(\.dismiss) private var dismiss
 
@@ -166,31 +166,6 @@ struct SettingsView: View {
                     Text("Bibliothèque")
                 } footer: {
                     Text("Choisis des fichiers MP3 ou un dossier entier. \(library.songs.count) titres dans Heavan.")
-                }
-
-                Section {
-                    ForEach(EQPreset.allCases) { p in
-                        Button { player.eqPreset = p } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: p.icon)
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(Theme.accent)
-                                    .frame(width: 26)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.label).foregroundStyle(.primary)
-                                    Text(p.detail).font(.system(size: 12)).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if player.eqPreset == p {
-                                    Image(systemName: "checkmark").foregroundStyle(Theme.accent)
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Égaliseur")
-                } footer: {
-                    Text("Le réglage s'applique tout de suite, même pendant la lecture. Tu peux aussi le changer depuis le menu ⋯ du lecteur.")
                 }
 
                 Section("Couleur") {
@@ -259,7 +234,7 @@ struct SettingsView: View {
                 }
 
                 if !showsDone {
-                    Section { Color.clear.frame(height: 40).listRowBackground(Color.clear) }
+                    Section { Color.clear.frame(height: ui.chromeHeight + 16).listRowBackground(Color.clear) }
                 }
             }
             .fileImporter(isPresented: $importing,

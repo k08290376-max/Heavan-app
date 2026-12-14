@@ -77,7 +77,7 @@ struct LibraryHomeView: View {
                         rows
                         recents
                     }
-                    Color.clear.frame(height: 60)
+                    ChromeSpacer()
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -421,6 +421,7 @@ struct AlbumsGridView: View {
                 EmptyState(icon: "square.stack", title: "Aucun album", message: "Ajoute des titres pour les voir apparaître ici.")
             } else {
                 ScrollView {
+                  VStack(spacing: 0) {
                     LazyVGrid(columns: columns, spacing: 18) {
                         ForEach(albums) { a in
                             NavigationLink(value: Route.album(a)) {
@@ -439,7 +440,8 @@ struct AlbumsGridView: View {
                         }
                     }
                     .padding(16)
-                    .padding(.bottom, 60)
+                    ChromeSpacer()
+                  }
                 }
                 .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Rechercher")
             }

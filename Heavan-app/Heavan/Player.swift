@@ -15,7 +15,7 @@ final class PlaybackClock: ObservableObject {
 }
 
 @MainActor
-final class Player: NSObject, ObservableObject {
+final class Player: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var current: Song?
     @Published var isPlaying = false
     let clock = PlaybackClock()
@@ -31,14 +31,8 @@ final class Player: NSObject, ObservableObject {
     @Published var artwork: UIImage?
     private(set) var sleepRemaining: Int? = nil   // secondes (non publié : change chaque seconde)
     @Published var sleepActive = false
-    @Published var eqPreset: EQPreset = EQPreset.saved {
-        didSet {
-            core.apply(eqPreset)
-            UserDefaults.standard.set(eqPreset.rawValue, forKey: EQPreset.storageKey)
-        }
-    }
 
-    private let core = AudioCore()
+    private var player: AVAudioPlayer?
     private var timer: Timer?
     private var sleepTimer: Timer?
     // Ordre aléatoire caché : la file affichée ne change jamais (pas de spoil), seul cet ordre sert à choisir le titre suivant
@@ -52,8 +46,6 @@ final class Player: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        core.apply(eqPreset)
-        core.onFinish = { [weak self] in self?.trackFinished() }
         configureSession()
         configureRemote()
     }
@@ -73,7 +65,7 @@ final class Player: NSObject, ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 if type == .began {
-                    self.core.pause()
+                    self.player?.pause()
                     self.isPlaying = false
                     self.updateNowPlaying()
                 } else if let o = info[AVAudioSessionInterruptionOptionKey] as? UInt,
@@ -144,9 +136,13 @@ final class Player: NSObject, ObservableObject {
         timer?.invalidate()
         resetSession()
         do {
-            try core.open(song.url)
+            let p = try AVAudioPlayer(contentsOf: song.url)
+            p.delegate = self
+            p.enableRate = true
+            p.prepareToPlay()
+            player = p
             current = song
-            duration = core.duration
+            duration = p.duration
             currentTime = 0
             artwork = nil
             Task { [weak self] in
@@ -155,7 +151,7 @@ final class Player: NSObject, ObservableObject {
                 self.artwork = img
                 self.updateNowPlaying()
             }
-            if autoplay { core.play(); isPlaying = true } else { isPlaying = false }
+            if autoplay { p.play(); isPlaying = true } else { isPlaying = false }
             startTimer()
             updateNowPlaying()
         } catch {
@@ -171,16 +167,16 @@ final class Player: NSObject, ObservableObject {
     func toggle() { isPlaying ? pause() : resume() }
 
     func resume() {
-        guard core.hasFile else { return }
+        guard let p = player else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        core.play()
+        p.play()
         isPlaying = true
         startTimer()
         updateNowPlaying()
     }
 
     func pause() {
-        core.pause()
+        player?.pause()
         isPlaying = false
         updateNowPlaying()
     }
@@ -230,10 +226,9 @@ final class Player: NSObject, ObservableObject {
     }
 
     func seek(to time: Double) {
-        guard core.hasFile else { return }
-        let t = max(0, min(time, core.duration))
-        core.seek(to: t)
-        currentTime = t
+        guard let p = player else { return }
+        p.currentTime = max(0, min(time, p.duration))
+        currentTime = p.currentTime
         updateNowPlaying()
     }
 
@@ -357,7 +352,8 @@ final class Player: NSObject, ObservableObject {
     func clear() {
         resetSession()
         timer?.invalidate()
-        core.stop()
+        player?.stop()
+        player = nil
         current = nil
         isPlaying = false
         queue = []
@@ -399,8 +395,8 @@ final class Player: NSObject, ObservableObject {
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.core.hasFile else { return }
-                self.currentTime = self.core.currentTime
+                guard let self, let p = self.player else { return }
+                self.currentTime = p.currentTime
                 self.trackTick()
             }
         }
@@ -433,14 +429,16 @@ final class Player: NSObject, ObservableObject {
 
     // MARK: - Fin de titre
 
-    private func trackFinished() {
-        if repeatMode == .one {
-            resetSession()
-            seek(to: 0)
-            core.play()
-            isPlaying = true
-        } else {
-            next()
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            if self.repeatMode == .one {
+                self.resetSession()
+                self.seek(to: 0)
+                self.player?.play()
+                self.isPlaying = true
+            } else {
+                self.next()
+            }
         }
     }
 

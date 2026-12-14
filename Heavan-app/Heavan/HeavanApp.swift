@@ -86,6 +86,7 @@ final class UIState: ObservableObject {
     @Published var searchActive = false
     @Published var showNowPlaying = false
     @Published var libraryPath = NavigationPath()
+    @Published var chromeHeight: CGFloat = 0   // hauteur de la barre du bas (les listes s'en servent pour ne rien cacher)
 
     // Sélection de titres
     @Published var selecting = false
@@ -115,6 +116,11 @@ final class UIState: ObservableObject {
 
 // MARK: - Racine : deux écrans + barre flottante
 
+struct ChromeHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 struct RootView: View {
     @EnvironmentObject var ui: UIState
 
@@ -132,12 +138,23 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(UIColor.systemBackground).ignoresSafeArea())
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if ui.selecting {
-                SelectionBar()
-            } else if !ui.searchActive {
-                BottomChrome()
+        .overlay(alignment: .bottom) {
+            // La barre flotte par-dessus ; les listes réservent elles-mêmes la place (ui.chromeHeight)
+            Group {
+                if ui.selecting {
+                    SelectionBar()
+                } else if !ui.searchActive {
+                    BottomChrome()
+                }
             }
+            .background(
+                GeometryReader { g in
+                    Color.clear.preference(key: ChromeHeightKey.self, value: g.size.height)
+                }
+            )
+        }
+        .onPreferenceChange(ChromeHeightKey.self) { h in
+            if abs(ui.chromeHeight - h) > 0.5 { ui.chromeHeight = h }
         }
         .onChange(of: ui.tab) { _ in ui.endSelecting() }
         .onChange(of: ui.libraryPath.count) { _ in ui.endSelecting() }

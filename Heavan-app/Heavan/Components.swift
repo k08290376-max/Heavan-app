@@ -23,14 +23,21 @@ extension View {
 // MARK: - Marge de fin de liste (le dernier titre doit pouvoir remonter au-dessus de la barre du bas)
 
 struct ListBottomSpace: View {
+    @EnvironmentObject var ui: UIState
     var body: some View {
         Color.clear
-            .frame(height: 60)
+            .frame(height: ui.chromeHeight + 16)
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
             .allowsHitTesting(false)
     }
+}
+
+/// Même chose pour les ScrollView.
+struct ChromeSpacer: View {
+    @EnvironmentObject var ui: UIState
+    var body: some View { Color.clear.frame(height: ui.chromeHeight + 16) }
 }
 
 // MARK: - Pochette

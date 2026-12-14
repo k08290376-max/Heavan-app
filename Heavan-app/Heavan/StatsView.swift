@@ -99,10 +99,10 @@ struct StatsView: View {
                     Text("Réinitialiser les statistiques").font(.system(size: 14))
                 }
                 .padding(.top, 8)
+                ChromeSpacer()
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .padding(.bottom, 60)
         }
         .navigationTitle("Statistiques")
         .navigationBarTitleDisplayMode(.inline)
