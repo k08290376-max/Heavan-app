@@ -160,14 +160,23 @@ struct LyricsView: View {
                               systemImage: "textformat.abc")
                     }
                 }
-                Picker("Traduire en", selection: $targetLang) {
-                    ForEach(LyricsLanguage.all, id: \.code) { Text($0.name).tag($0.code) }
-                }
-                Picker("Moteur", selection: $engine) {
-                    Text("Google (en ligne)").tag("google")
-                    if TranslatorIfAvailable.isSupported {
-                        Text("Apple (hors-ligne)").tag("apple")
+                Menu {
+                    Picker("Traduire en", selection: $targetLang) {
+                        ForEach(LyricsLanguage.all, id: \.code) { Text($0.name).tag($0.code) }
                     }
+                } label: {
+                    Label("Traduire en : \(LyricsLanguage.all.first(where: { $0.code == targetLang })?.name ?? targetLang)",
+                          systemImage: "globe")
+                }
+                Menu {
+                    Picker("Moteur", selection: $engine) {
+                        Text("Google (en ligne)").tag("google")
+                        if TranslatorIfAvailable.isSupported {
+                            Text("Apple (hors-ligne)").tag("apple")
+                        }
+                    }
+                } label: {
+                    Label("Moteur de traduction", systemImage: "gearshape")
                 }
                 Button(role: .destructive) {
                     if let s = song { store.resetLyrics(for: s) }
