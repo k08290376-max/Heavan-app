@@ -2,7 +2,6 @@ import SwiftUI
 
 struct LyricsView: View {
     @EnvironmentObject var player: Player
-    @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var store: LyricsStore
     @Environment(\.dismiss) var dismiss
 
@@ -26,16 +25,6 @@ struct LyricsView: View {
     }
 
     private var song: Song? { player.current }
-
-    /// Index de la ligne en cours (paroles synchronisées).
-    private var activeIndex: Int? {
-        guard let r = store.result, r.synced else { return nil }
-        var found: Int?
-        for l in r.lines {
-            if let t = l.time, t <= clock.time + 0.25 { found = l.id } else { break }
-        }
-        return found
-    }
 
     var body: some View {
         NavigationStack {
@@ -189,9 +178,13 @@ struct LyricsView: View {
 
     // MARK: Affichage
 
-    @ViewBuilder
+    // Seule cette partie suit l'horloge de lecture : le reste de l'écran (dont le menu ⋯) ne se redessine plus toutes les 0,5 s
     private func lyricsBody(_ r: LyricsResult) -> some View {
-        let active = activeIndex
+        ClockReader(result: r) { active in lyricsScroll(r, active) }
+    }
+
+    @ViewBuilder
+    private func lyricsScroll(_ r: LyricsResult, _ active: Int?) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: r.synced ? 18 : 8) {
@@ -287,4 +280,22 @@ struct LyricsView: View {
             }
         }
     }
+}
+
+/// Calcule la ligne en cours à partir de l'horloge, sans forcer tout l'écran des paroles à se redessiner.
+struct ClockReader<Content: View>: View {
+    @EnvironmentObject var clock: PlaybackClock
+    let result: LyricsResult
+    let content: (Int?) -> Content
+
+    private var activeIndex: Int? {
+        guard result.synced else { return nil }
+        var found: Int?
+        for l in result.lines {
+            if let t = l.time, t <= clock.time + 0.25 { found = l.id } else { break }
+        }
+        return found
+    }
+
+    var body: some View { content(activeIndex) }
 }
