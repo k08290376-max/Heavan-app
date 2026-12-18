@@ -17,6 +17,14 @@ struct LyricsView: View {
     @State private var translateTrigger = 0
     @State private var translateFailed = false
 
+    @AppStorage("lyricsShowRoman") private var showRoman = false
+    @State private var romanization: [Int: String] = [:]
+    @State private var romanTask: Task<Void, Never>?
+
+    private var hasAsianText: Bool {
+        store.result?.lines.contains { Romanizer.needs($0.text) } ?? false
+    }
+
     private var song: Song? { player.current }
 
     /// Index de la ligne en cours (paroles synchronisées).
@@ -66,6 +74,12 @@ struct LyricsView: View {
                 googleTask?.cancel()
                 translations = [:]
                 if showTranslation && store.result != nil { startTranslation() }
+                romanTask?.cancel()
+                romanization = [:]
+                if showRoman && store.result != nil { startRomanization() }
+            }
+            .onAppear {
+                if showRoman && store.result != nil && romanization.isEmpty { startRomanization() }
             }
         }
         .task(id: song?.id) {
@@ -98,6 +112,20 @@ struct LyricsView: View {
         }
     }
 
+    // MARK: Romanisation
+
+    private func startRomanization() {
+        romanTask?.cancel()
+        guard let lines = store.result?.lines else { return }
+        // Tout de suite : transcription hors-ligne ; ensuite : version Google, plus naturelle
+        romanization = Romanizer.offline(lines)
+        romanTask = Task { @MainActor in
+            let online = await Romanizer.google(lines)
+            if Task.isCancelled { return }
+            for (id, r) in online { romanization[id] = r }
+        }
+    }
+
     // MARK: Menu
 
     private var menu: some View {
@@ -122,6 +150,15 @@ struct LyricsView: View {
                         showTranslation = true
                         startTranslation()
                     } label: { Label("Traduire", systemImage: "character.bubble") }
+                }
+                if hasAsianText {
+                    Button {
+                        showRoman.toggle()
+                        if showRoman { startRomanization() } else { romanTask?.cancel() }
+                    } label: {
+                        Label(showRoman ? "Masquer la romanisation" : "Romaniser (coréen / thaï)",
+                              systemImage: "textformat.abc")
+                    }
                 }
                 Picker("Traduire en", selection: $targetLang) {
                     ForEach(LyricsLanguage.all, id: \.code) { Text($0.name).tag($0.code) }
@@ -188,6 +225,11 @@ struct LyricsView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(line.text)
                         .font(.system(size: isActive ? 24 : 21, weight: .semibold))
+                    if showRoman, let r = romanization[line.id] {
+                        Text(r)
+                            .font(.system(size: isActive ? 17 : 15, weight: .medium))
+                            .foregroundStyle(Theme.accent.opacity(isActive ? 1 : 0.5))
+                    }
                     if showTranslation, let tr = translations[line.id] {
                         Text(tr).font(.system(size: isActive ? 17 : 15))
                     }
@@ -200,6 +242,9 @@ struct LyricsView: View {
         } else {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.text).font(.system(size: 18))
+                if showRoman, let r = romanization[line.id] {
+                    Text(r).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.accent)
+                }
                 if showTranslation, let tr = translations[line.id] {
                     Text(tr).font(.system(size: 15)).foregroundStyle(.secondary)
                 }
