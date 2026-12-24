@@ -16,7 +16,7 @@ private struct RouteDestinations: ViewModifier {
         content
             .navigationDestination(for: Route.self) { route in
                 switch route {
-                case .artist(let g): GroupDetailView(group: g, kind: .artist)
+                case .artist(let g): ArtistDetailView(group: g)
                 case .album(let g): GroupDetailView(group: g, kind: .album)
                 case .genre(let g): GroupDetailView(group: g, kind: .genre)
                 case .playlist(let id): PlaylistDetailView(playlistID: id)

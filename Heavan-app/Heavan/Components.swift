@@ -91,6 +91,8 @@ struct SongRow: View {
     var showArtwork = true
     var showTrackNumber = false
     var showArtist = true
+    var showDuration = false
+    var displayNumber: Int? = nil
 
     @EnvironmentObject var player: Player
     @EnvironmentObject var library: Library
@@ -130,6 +132,12 @@ struct SongRow: View {
                         }
                     }
                     Spacer(minLength: 8)
+                    if showDuration {
+                        Text(Fmt.time(song.duration))
+                            .font(.system(size: 14))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -196,7 +204,8 @@ struct SongRow: View {
                 if isCurrent {
                     Image(systemName: "waveform").foregroundStyle(Theme.accent)
                 } else {
-                    Text(song.trackNumber > 0 ? "\(song.trackNumber)" : "–").foregroundStyle(.secondary)
+                    Text(displayNumber.map { String($0) } ?? (song.trackNumber > 0 ? "\(song.trackNumber)" : "–"))
+                        .foregroundStyle(.secondary)
                 }
             }
             .font(.system(size: 15))
